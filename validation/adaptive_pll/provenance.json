@@ -1,0 +1,220 @@
+{
+  "recordedAt": "2026-12-23T15:55:48+02:00",
+  "thesisRepository": {
+    "path": "C:/Users/Lior/Documents/Education/Studies/Masters/Thesis/Thesis",
+    "branch": "main",
+    "commit": "b32a203cc031e2f2f481b6fc8347ed69e662921d",
+    "workingTree": {
+      "dirtyPathCount": 446,
+      "modelMarkedModified": true,
+      "activeDictionaryMarkedModified": false,
+      "pllValidationScriptsMarkedModified": false,
+      "note": "Extracted current model archive members, including chart_152.xml, match the committed model contents. An unrelated uncommitted validation edit changes Validate_Pendulum_Model initialAngle_deg from 20 to 0. Other untracked validation results lack run_info.json."
+    }
+  },
+  "firmwareRepository": {
+    "path": "C:/Users/Lior/Documents/Education/Studies/Masters/Thesis/8- Code/Pendulum_Excitation_Firmware",
+    "branch": "master",
+    "commit": "b7186646e112cb9361f430c7a9d0ec6769c4a8fb",
+    "workingTreeDirty": true,
+    "note": "Uncommitted magnet-commissioning configuration/source/test files are outside this isolated validation package."
+  },
+  "model": {
+    "path": "C:/Users/Lior/Documents/Education/Studies/Masters/Thesis/Thesis/04_Simscape/Models/Pendulum_Release_Mechanism_Simscape_Model.slx",
+    "localFileSha256": "060349828f935c95bc702c256f024844337c8ec2aae47c86fc35c6d922dde0ce",
+    "activeDictionaryPath": "C:/Users/Lior/Documents/Education/Studies/Masters/Thesis/Thesis/04_Simscape/Parameters/Pendulum_Parameters.sldd",
+    "activeDictionaryLocalFileSha256": "2a7902021ffcb524c17d8c8565b5346a383aa5941341e02b125a63d1247eb9c6"
+  },
+  "referenceChart": {
+    "path": "07_Excitation_Controller/Excitation_Selection/Adaptive PLL Excitation/01_Phase_Estimation/Adaptive PLL",
+    "embeddedSourceMember": "simulink/stateflow/chart_152.xml",
+    "sourceSha256": "ca74c8448ed08e77e1f0cbbf3be4a9b02ba9f89f4eb0b999785646c391b44666",
+    "stage1AExpectedSha256": "ca74c8448ed08e77e1f0cbbf3be4a9b02ba9f89f4eb0b999785646c391b44666",
+    "stage1AHashVerified": true,
+    "inputs": {
+      "theta": "Pendulum angle, radians; one sample per invocation",
+      "Controller_Ts": "Dictionary Simulink.Parameter, 0.005 seconds"
+    },
+    "outputs": {
+      "phi": "Unwrapped oscillation phase, radians",
+      "Omega": "Estimated angular frequency, radians/second",
+      "valid": "Acquisition complete flag",
+      "A": "Estimated amplitude, radians",
+      "tAcq": "Elapsed seconds since acquisition"
+    },
+    "phaseConvention": "theta approximately A*cos(phi); phase is unwrapped",
+    "sampleTime_s": 0.005,
+    "parameters": {
+      "kp": 3.535533905932738,
+      "ki": 6.25,
+      "kA": 1.5,
+      "minOmega_rad_s": 2.0,
+      "maxOmega_rad_s": 12.0,
+      "minA_rad": 0.017453292519943295,
+      "maxA_rad": 3.141592653589793
+    },
+    "archivedValidationSource": {
+      "chartMember": "simulink/stateflow/chart_137.xml",
+      "chartPath": "07_Excitation_Controller/Adaptive PLL Excitation/Adaptive PLL",
+      "sourceSha256": "3da815737adcf3f894398a9077009c13984bbf5426734eb110b38fe02a2d1f6b",
+      "difference": "Function sample-time input was named Ts; current input is Controller_Ts followed by Ts=Controller_Ts. Remaining estimator source is unchanged."
+    }
+  },
+  "archivedValidationRuns": [
+    {
+      "kind": "direct-simscape-estimator-samples",
+      "resultsDirectory": "C:/Users/Lior/Documents/Education/Studies/Masters/Thesis/Thesis/03_MATLAB/Validation/Results/AdaptivePLLSimscape_20261211_162746_730",
+      "gitCommit": "aae53a96bc39ae24e93f6a8a41e78266e7609d68",
+      "runInfoSha256": "7d1edba98ed6eb3368c1f3e4abd0c2e7c072cde89d839bb0f1f58f4428fd0504",
+      "sampleInterval_s": 0.005
+    },
+    {
+      "kind": "simscape-robustness",
+      "resultsDirectory": "C:/Users/Lior/Documents/Education/Studies/Masters/Thesis/Thesis/03_MATLAB/Validation/Results/AdaptivePLLRobustnessSimscape_20261211_174312_147",
+      "gitCommit": "f4b91d6c8ae637c0212dcb46152a73d2a4ac2c05",
+      "runInfoSha256": "67a339edfa165d9d80fe9b78190e6e95e748425638c3b28a732ff92962e6ff56",
+      "sampleInterval_s": 0.005
+    }
+  ],
+  "datasets": [
+    {
+      "file": "L1_samples.csv",
+      "source": "AdaptivePLLSimscape_20261211_162746_730/L1_samples.csv",
+      "sha256": "a07eab13bdcfa18b0f7db41b4f753dc07928d2cd73948e8d5d0aa0de90a44e99",
+      "rows": 2403,
+      "timeRange_s": [0.0, 12.01],
+      "sampleInterval_s": 0.005,
+      "quantized": false,
+      "scenario": "nominal"
+    },
+    {
+      "file": "L2_samples.csv",
+      "source": "AdaptivePLLSimscape_20261211_162746_730/L2_samples.csv",
+      "sha256": "d82a386aad4c72a88fb8b8e3c5abaf15f3451d66c7807a3565c13f3f526ad798",
+      "rows": 2403,
+      "timeRange_s": [0.0, 12.01],
+      "sampleInterval_s": 0.005,
+      "quantized": false,
+      "scenario": "nominal"
+    },
+    {
+      "file": "L1_clean_samples.csv",
+      "source": "AdaptivePLLRobustnessSimscape_20261211_174312_147/L1_clean_samples.csv",
+      "sha256": "a07eab13bdcfa18b0f7db41b4f753dc07928d2cd73948e8d5d0aa0de90a44e99",
+      "rows": 2403,
+      "timeRange_s": [0.0, 12.01],
+      "sampleInterval_s": 0.005,
+      "quantized": false,
+      "scenario": "clean"
+    },
+    {
+      "file": "L2_clean_samples.csv",
+      "source": "AdaptivePLLRobustnessSimscape_20261211_174312_147/L2_clean_samples.csv",
+      "sha256": "d82a386aad4c72a88fb8b8e3c5abaf15f3451d66c7807a3565c13f3f526ad798",
+      "rows": 2403,
+      "timeRange_s": [0.0, 12.01],
+      "sampleInterval_s": 0.005,
+      "quantized": false,
+      "scenario": "clean; byte-identical to the nominal direct Simscape trace"
+    },
+    {
+      "file": "L1_quantized_samples.csv",
+      "source": "AdaptivePLLRobustnessSimscape_20261211_174312_147/L1_quantized_samples.csv",
+      "sha256": "d10f160c7eab891e152edcfa6993eae49c6c9c9da04a9aad9029c7ca60f8bad8",
+      "rows": 2443,
+      "timeRange_s": [0.0, 12.21],
+      "sampleInterval_s": 0.005,
+      "quantized": true,
+      "scenario": "12-bit angle quantization"
+    },
+    {
+      "file": "L2_quantized_samples.csv",
+      "source": "AdaptivePLLRobustnessSimscape_20261211_174312_147/L2_quantized_samples.csv",
+      "sha256": "d940cc613ab65adaf75a28f25f17f00ea3e001b7a82f562efd40beef8d3f826f",
+      "rows": 2443,
+      "timeRange_s": [0.0, 12.21],
+      "sampleInterval_s": 0.005,
+      "quantized": true,
+      "scenario": "12-bit angle quantization"
+    },
+    {
+      "file": "L1_friction_samples.csv",
+      "source": "AdaptivePLLRobustnessSimscape_20261211_174312_147/L1_friction_samples.csv",
+      "sha256": "402735abce409b7aad0a18de873d295dbe2cd798b47568a494ef3b26074f66dc",
+      "rows": 3061,
+      "timeRange_s": [0.0, 15.3],
+      "sampleInterval_s": 0.005,
+      "quantized": false,
+      "scenario": "friction"
+    },
+    {
+      "file": "L2_friction_samples.csv",
+      "source": "AdaptivePLLRobustnessSimscape_20261211_174312_147/L2_friction_samples.csv",
+      "sha256": "fd27cb672b8fe3be7baebbb1f3ba3865201c27c5dd1391b97639cf34d6a1278b",
+      "rows": 3061,
+      "timeRange_s": [0.0, 15.3],
+      "sampleInterval_s": 0.005,
+      "quantized": false,
+      "scenario": "friction"
+    },
+    {
+      "file": "L1_combined_samples.csv",
+      "source": "AdaptivePLLRobustnessSimscape_20261211_174312_147/L1_combined_samples.csv",
+      "sha256": "dfcf4917badc4153acb251d1b1e91e5dd623583162f90018bac1e2e1a275a141",
+      "rows": 3021,
+      "timeRange_s": [0.0, 15.1],
+      "sampleInterval_s": 0.005,
+      "quantized": true,
+      "scenario": "combined quantization and friction"
+    },
+    {
+      "file": "L2_combined_samples.csv",
+      "source": "AdaptivePLLRobustnessSimscape_20261211_174312_147/L2_combined_samples.csv",
+      "sha256": "2b7ece609ca6f246ef3510d1ff97c2b729b68dc295968171559f9e23c8e00e07",
+      "rows": 3021,
+      "timeRange_s": [0.0, 15.1],
+      "sampleInterval_s": 0.005,
+      "quantized": true,
+      "scenario": "combined quantization and friction"
+    }
+  ],
+  "dataQuality": {
+    "timestampGridTolerance_s": 1e-8,
+    "observedIntervalRange_s": [0.004999999999999005, 0.005000000000000782],
+    "firstReferenceValidIndex_zeroBased": 172,
+    "firstReferenceValidTime_s": 0.86,
+    "nonfinitePhaseErrorSamplesBeforeAcquisition": 172,
+    "phaseErrorColumnUsedByHarness": false,
+    "resamplingOrInterpolation": false
+  },
+  "candidateTolerances": {
+    "validityAndAcquisitionSample": "exact",
+    "acquisitionTimeDifference_s_max": 0.005,
+    "wrappedPhaseRmse_deg_max": 0.5,
+    "wrappedPhaseMaxAbsoluteError_deg_max": 1.0,
+    "frequencyMaxAbsoluteError_rad_s": 0.01,
+    "amplitudeMaxAbsoluteError_deg": 0.1,
+    "status": "provisional; not previously validated acceptance requirements"
+  },
+  "verification": {
+    "harnessUnitTests": {
+      "command": "python -m unittest discover -s validation\\adaptive_pll -p test_harness.py -v",
+      "result": "10 passed"
+    },
+    "archivedReplay": {
+      "command": "python validation\\adaptive_pll\\harness.py",
+      "result": "10 of 10 datasets passed all provisional comparison gates; zero validity mismatches; acquisition sample 172 at 0.86 s"
+    },
+    "desktopRegression": {
+      "command": "Set QT_QPA_PLATFORM=offscreen; python -m unittest discover -s tests -v (from desktop)",
+      "pythonVersion": "3.13.14",
+      "result": "Interrupted after more than five minutes at test_deleted_simulation_output_reverts_to_not_simulated. 33 tests had reported ok; no failures or skips had been reported. The full-suite final counts are unavailable. The current dirty worktree's untracked magnet-commissioning test is included by discovery."
+    },
+    "firmwareCompile": {
+      "command": "python -m platformio run --environment nucleo_g474re",
+      "result": "Succeeded in 23.04 s; no upload",
+      "workingTree": "Dirty firmware worktree; compile included untracked magnet_commissioning.c and magnet_gpio.c.",
+      "environmentSideEffect": "PlatformIO automatically installed tool-scons@4.40801.0 and removed the previously installed tool-scons@4.41101.0 to satisfy the environment. No project configuration was changed; restoration was not attempted."
+    }
+  }
+}

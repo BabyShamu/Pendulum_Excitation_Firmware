@@ -1,0 +1,109 @@
+{
+  "recorded_at_utc": "2026-12-23T14:02:49.853138+00:00",
+  "reference_chart_sha256": "ca74c8448ed08e77e1f0cbbf3be4a9b02ba9f89f4eb0b999785646c391b44666",
+  "sample_time_s": 0.005,
+  "estimator_parameters": {
+    "kp": 3.535533905932738,
+    "ki": 6.25,
+    "kA": 1.5,
+    "minOmega_rad_s": 2.0,
+    "maxOmega_rad_s": 12.0,
+    "minA_rad": 0.017453292519943295,
+    "maxA_rad": 3.141592653589793
+  },
+  "candidate_tolerances": {
+    "validity_exact": true,
+    "acquisition_sample_exact": true,
+    "acquisition_time_difference_s_max": 0.005,
+    "wrapped_phase_rmse_deg_max": 0.5,
+    "wrapped_phase_max_abs_deg_max": 1.0,
+    "frequency_max_abs_error_rad_s": 0.01,
+    "amplitude_max_abs_error_deg": 0.1
+  },
+  "candidate_tolerances_are_provisional": true,
+  "harness_sha256": "6b4a295080ba8527183fb5cb1f6d295d44d8fca6f6dbf87b24a7eaf545c65f4c",
+  "datasets": [
+    {
+      "name": "L1_clean_samples.csv",
+      "sha256": "a07eab13bdcfa18b0f7db41b4f753dc07928d2cd73948e8d5d0aa0de90a44e99"
+    },
+    {
+      "name": "L1_combined_samples.csv",
+      "sha256": "dfcf4917badc4153acb251d1b1e91e5dd623583162f90018bac1e2e1a275a141"
+    },
+    {
+      "name": "L1_friction_samples.csv",
+      "sha256": "402735abce409b7aad0a18de873d295dbe2cd798b47568a494ef3b26074f66dc"
+    },
+    {
+      "name": "L1_quantized_samples.csv",
+      "sha256": "d10f160c7eab891e152edcfa6993eae49c6c9c9da04a9aad9029c7ca60f8bad8"
+    },
+    {
+      "name": "L1_samples.csv",
+      "sha256": "a07eab13bdcfa18b0f7db41b4f753dc07928d2cd73948e8d5d0aa0de90a44e99"
+    },
+    {
+      "name": "L2_clean_samples.csv",
+      "sha256": "d82a386aad4c72a88fb8b8e3c5abaf15f3451d66c7807a3565c13f3f526ad798"
+    },
+    {
+      "name": "L2_combined_samples.csv",
+      "sha256": "2b7ece609ca6f246ef3510d1ff97c2b729b68dc295968171559f9e23c8e00e07"
+    },
+    {
+      "name": "L2_friction_samples.csv",
+      "sha256": "fd27cb672b8fe3be7baebbb1f3ba3865201c27c5dd1391b97639cf34d6a1278b"
+    },
+    {
+      "name": "L2_quantized_samples.csv",
+      "sha256": "d940cc613ab65adaf75a28f25f17f00ea3e001b7a82f562efd40beef8d3f826f"
+    },
+    {
+      "name": "L2_samples.csv",
+      "sha256": "d82a386aad4c72a88fb8b8e3c5abaf15f3451d66c7807a3565c13f3f526ad798"
+    }
+  ],
+  "summaries": [
+    {
+      "dataset": "L1_clean_samples.csv",
+      "candidate_tolerances_pass": true
+    },
+    {
+      "dataset": "L1_combined_samples.csv",
+      "candidate_tolerances_pass": true
+    },
+    {
+      "dataset": "L1_friction_samples.csv",
+      "candidate_tolerances_pass": true
+    },
+    {
+      "dataset": "L1_quantized_samples.csv",
+      "candidate_tolerances_pass": true
+    },
+    {
+      "dataset": "L1_samples.csv",
+      "candidate_tolerances_pass": true
+    },
+    {
+      "dataset": "L2_clean_samples.csv",
+      "candidate_tolerances_pass": true
+    },
+    {
+      "dataset": "L2_combined_samples.csv",
+      "candidate_tolerances_pass": true
+    },
+    {
+      "dataset": "L2_friction_samples.csv",
+      "candidate_tolerances_pass": true
+    },
+    {
+      "dataset": "L2_quantized_samples.csv",
+      "candidate_tolerances_pass": true
+    },
+    {
+      "dataset": "L2_samples.csv",
+      "candidate_tolerances_pass": true
+    }
+  ]
+}
