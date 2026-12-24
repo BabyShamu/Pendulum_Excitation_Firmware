@@ -1,5 +1,7 @@
 #include "auto_resonance_v2.h"
 #include "practical_adaptive_fourier.h"
+#include "diag_scheduler.h"
+#include "diag_timebase.h"
 #include "stm32g4xx_hal.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -331,6 +333,9 @@ static void ReportSwitchChanges(void);
 static void PrintAngle(void);
 static void PrintLiveTelemetry(void);
 static void UpdatePracticalAdaptiveFourier(void);
+static uint8_t PracticalAfTimingInit(void);
+static uint64_t PracticalAfNowUs(void);
+static uint8_t PracticalAfIsActive(void);
 static void PrintPracticalAdaptiveFourierStatus(void);
 static void PrintPracticalAdaptiveFourierConfig(void);
 static void PrintPracticalAdaptiveFourierDiagnostics(void);
@@ -478,10 +483,24 @@ static float g_parametricClosedLoopRateLimitedRad = 0.0f;
 static PhaseTrackedSineState g_phaseTrackedSine = {0};
 static uint8_t g_liveTelemetry = 0U;
 static practical_af_state_t g_practicalAdaptiveFourier = {0};
-static uint32_t g_practicalAfLastUpdateMs = 0U;
-static uint32_t g_practicalAfLastTelemetryMs = 0U;
-static uint32_t g_practicalAfStartedAtMs = 0U;
-static uint32_t g_practicalAfDeadlineMisses = 0U;
+static diag_scheduler_t g_afScheduler;
+static diag_timebase_t g_afTimebase;
+static uint32_t g_afClockHz;
+static uint32_t g_afTimerHz;
+static uint8_t g_afTimingReady;
+static uint8_t g_afTrace;
+static uint16_t g_afZeroRaw;
+static uint32_t g_afAttempts;
+static uint64_t g_afPreviousSampleUs;
+static uint32_t g_afMaxJitterUs;
+static uint32_t g_afDeadlineExceedances;
+static uint32_t g_afTelemetryDrops;
+static volatile uint32_t g_uartErrors;
+static uint64_t g_afControllerCycles;
+static uint64_t g_afUpdateCycles;
+static uint32_t g_afControllerMaxCycles;
+static uint32_t g_afUpdateMaxCycles;
+static uint32_t g_afTimedSamples;
 static uint8_t g_recording = 0U;
 static uint8_t g_suppressPromptOnce = 0U;
 static uint32_t g_lastLiveMs = 0U;
@@ -605,7 +624,20 @@ static void UartTxKick(void)
 
     g_uartTxBusy = 1U;
     g_uartTxInFlight = chunkLen;
-    HAL_UART_Transmit_IT(&huart2, &g_uartTxRing[g_uartTxTail], chunkLen);
+    if (HAL_UART_Transmit_IT(&huart2, &g_uartTxRing[g_uartTxTail], chunkLen) != HAL_OK)
+    {
+        g_uartTxBusy = 0U;
+        g_uartTxInFlight = 0U;
+        g_uartErrors++;
+    }
+}
+
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+    if (huart->Instance == USART2)
+    {
+        g_uartErrors++;
+    }
 }
 
 void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
@@ -640,6 +672,7 @@ int main(void)
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
     DWT->CYCCNT = 0U;
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    g_afTimingReady = PracticalAfTimingInit();
 
     HAL_GPIO_WritePin(STEP_PORT, STEP_PIN, ActiveState(0U));
     SetDirection(g_dir);
@@ -656,7 +689,7 @@ int main(void)
     SetAngleZero();
     if (practical_af_init(&g_practicalAdaptiveFourier) == 0)
     {
-        UartPrint("practical adaptive Fourier LUT initialized: shadow mode enabled, motion inhibited\r\n");
+        UartPrint("firmware: stage9.1-shadow; practical adaptive Fourier motion inhibited\r\n");
     }
     else
     {
@@ -668,6 +701,7 @@ int main(void)
 
     while (1)
     {
+        UartTxKick();
         (void)PendulumAngleSafetyPoll(PivotMotionIsActive());
         ReportClosedLoopFault();
         ReportTargetReached();
@@ -756,7 +790,10 @@ int main(void)
         }
         else
         {
-            HAL_Delay(CONTROL_PERIOD_MS);
+            if (PracticalAfIsActive() == 0U)
+            {
+                HAL_Delay(CONTROL_PERIOD_MS);
+            }
         }
 
         PollUart();
@@ -5368,84 +5405,148 @@ static const char *PracticalAdaptiveFourierLifecycleName(practical_af_lifecycle_
     }
 }
 
+static uint8_t PracticalAfIsActive(void)
+{
+    practical_af_lifecycle_t state = g_practicalAdaptiveFourier.lifecycle;
+    return state >= PRACTICAL_AF_WAITING_FOR_MOTION &&
+           state <= PRACTICAL_AF_ARMED_SHADOW;
+}
+
+static uint8_t PracticalAfTimingInit(void)
+{
+    RCC_ClkInitTypeDef clocks;
+    uint32_t latency;
+    uint32_t timerHz;
+
+    SystemCoreClockUpdate();
+    HAL_RCC_GetClockConfig(&clocks, &latency);
+    g_afClockHz = HAL_RCC_GetHCLKFreq();
+    timerHz = HAL_RCC_GetPCLK1Freq();
+    if (clocks.APB1CLKDivider != RCC_HCLK_DIV1)
+        timerHz *= 2U;
+    if (g_afClockHz != SystemCoreClock || g_afClockHz < 1000000U ||
+        timerHz < 1000000U || timerHz % 1000000U != 0U ||
+        (DWT->CTRL & DWT_CTRL_NOCYCCNT_Msk) != 0U ||
+        (DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) == 0U)
+        return 0U;
+    g_afTimerHz = timerHz;
+    __HAL_RCC_TIM2_CLK_ENABLE();
+    TIM2->CR1 = 0U;
+    TIM2->PSC = timerHz / 1000000U - 1U;
+    TIM2->ARR = UINT32_MAX;
+    TIM2->EGR = TIM_EGR_UG;
+    TIM2->CNT = 0U;
+    TIM2->SR = 0U;
+    TIM2->CR1 = TIM_CR1_CEN;
+    diag_timebase_reset(&g_afTimebase);
+    {
+        uint32_t startCycles = DWT->CYCCNT;
+        uint32_t startTimer = TIM2->CNT;
+        for (volatile uint32_t i = 0U; i < 1000U; ++i) {}
+        return DWT->CYCCNT != startCycles && TIM2->CNT != startTimer;
+    }
+}
+
+static uint64_t PracticalAfNowUs(void)
+{
+    return diag_timebase_update(&g_afTimebase, TIM2->CNT);
+}
+
 static void UpdatePracticalAdaptiveFourier(void)
 {
-    practical_af_lifecycle_t lifecycle = g_practicalAdaptiveFourier.lifecycle;
-    if (lifecycle == PRACTICAL_AF_IDLE ||
-        lifecycle == PRACTICAL_AF_NORMAL_TERMINATION ||
-        lifecycle == PRACTICAL_AF_INHIBITED ||
-        lifecycle == PRACTICAL_AF_FAULTED)
+    uint64_t scheduled;
+    uint32_t index, lateness;
+    uint32_t totalStart = DWT->CYCCNT;
+    uint64_t now = PracticalAfNowUs();
+    diag_schedule_result_t result;
+    if (PracticalAfIsActive() == 0U)
+        return;
+    if (PivotMotionIsActive() != 0U || g_closedLoopFault != 0U ||
+        g_angleZeroValid == 0U || g_angleZeroRaw != g_afZeroRaw)
     {
+        practical_af_fault(&g_practicalAdaptiveFourier, ADAPTIVE_PLL_INPUT_ZERO_INVALID);
+        UartPrint("af fault: motion, fault, or zero reference changed; rearm required\r\n");
         return;
     }
-
-    uint32_t now = HAL_GetTick();
-    if (g_practicalAfLastUpdateMs == 0U)
-    {
-        g_practicalAfLastUpdateMs = now;
+    result = diag_scheduler_take(&g_afScheduler, now, &scheduled, &index, &lateness);
+    if (result == DIAG_SCHEDULE_WAIT)
         return;
-    }
-    uint32_t elapsed = now - g_practicalAfLastUpdateMs;
-    if (elapsed < 5U)
+    if (result != DIAG_SCHEDULE_READ)
     {
-        return;
-    }
-    if (elapsed > 7U)
-    {
-        g_practicalAfDeadlineMisses++;
         g_practicalAdaptiveFourier.missed_deadlines++;
+        practical_af_fault(&g_practicalAdaptiveFourier, ADAPTIVE_PLL_INPUT_SCHEDULE_DISCONTINUITY);
+        UartPrint("af fault: missed schedule slot; rearm required\r\n");
+        return;
     }
-    g_practicalAfLastUpdateMs = now;
-
+    now = PracticalAfNowUs();
+    if (g_afAttempts != 0U)
+    {
+        uint64_t interval = now - g_afPreviousSampleUs;
+        uint64_t jitter = interval > 5000U ? interval - 5000U : 5000U - interval;
+        if (jitter > g_afMaxJitterUs)
+            g_afMaxJitterUs = jitter > UINT32_MAX ? UINT32_MAX : (uint32_t)jitter;
+    }
+    g_afPreviousSampleUs = now;
     uint16_t angle;
-    HAL_StatusTypeDef readStatus = AS5600_ReadAngle(&angle);
+    HAL_StatusTypeDef readStatus = AS5600_ReadAngleOnce(&angle);
     practical_af_sample_t sample = {0};
     sample.sensor_read_succeeded = readStatus == HAL_OK;
     sample.theta_valid = sample.sensor_read_succeeded && g_angleZeroValid != 0U;
-    sample.measurement_fresh = sample.theta_valid;
+    sample.measurement_fresh = true;
     sample.zero_reference_valid = g_angleZeroValid != 0U;
-    sample.timing_accepted = elapsed >= 3U && elapsed <= 8U;
-    sample.measured_time_us = (uint64_t)now * 1000U;
-    sample.scheduled_time_us = g_practicalAdaptiveFourier.scheduled_time_us +
-                               PRACTICAL_ADAPTIVE_FOURIER_PERIOD_US;
-    sample.now_ms = now;
+    sample.timing_accepted = true;
+    sample.measured_time_us = now;
+    sample.scheduled_time_us = scheduled;
+    sample.schedule_index = index;
+    sample.attempt_index = g_afAttempts++;
+    sample.now_ms = HAL_GetTick();
     if (sample.theta_valid)
-    {
         sample.theta_rad = RelativeAngleDegrees(angle) * (PI_F / 180.0f);
-    }
-    else
-    {
-        sample.theta_rad = 0.0f;
-        g_practicalAdaptiveFourier.sensor_rejections++;
-    }
-
+    uint32_t controllerStart = DWT->CYCCNT;
     (void)practical_af_step(&g_practicalAdaptiveFourier, &sample);
-
-    if (g_liveTelemetry != 0U &&
-        (uint32_t)(now - g_practicalAfLastTelemetryMs) >= 100U)
+    uint32_t controllerCycles = DWT->CYCCNT - controllerStart;
+    g_afControllerCycles += controllerCycles;
+    if (controllerCycles > g_afControllerMaxCycles)
+        g_afControllerMaxCycles = controllerCycles;
+    if (g_afTrace != 0U && index % 20U == 0U)
     {
-        g_practicalAfLastTelemetryMs = now;
-        char msg[320];
-        snprintf(msg, sizeof(msg),
-                 "af_telemetry sample=%lu time_ms=%lu angle_deg=%.2f phase_rad=%.4f "
-                 "frequency_rad_s=%.4f amplitude_deg=%.2f target_deg=%.2f scale=%.6f "
-                 "rho=%.6f raw_m=%.6f motion_m=0.000000 pll_valid=%u "
-                 "protection=%u lifecycle=%s missed=%lu\r\n",
-                 (unsigned long)g_practicalAdaptiveFourier.schedule_index,
-                 (unsigned long)now,
+        char msg[240];
+        int length = snprintf(msg, sizeof(msg),
+                 "af_sample,%lu,%llu,%.2f,%.4f,%.4f,%.2f,%.3f,%.3f,%.4f,%u,%u,%u\r\n",
+                 (unsigned long)index, (unsigned long long)now,
                  (double)(sample.theta_valid ? sample.theta_rad * 180.0f / PI_F : NAN),
                  (double)g_practicalAdaptiveFourier.phase_rad,
                  (double)g_practicalAdaptiveFourier.frequency_rad_s,
                  (double)(g_practicalAdaptiveFourier.amplitude_rad * 180.0 / PI_F),
-                 g_practicalAdaptiveFourier.config.target_deg,
                  (double)g_practicalAdaptiveFourier.scaling,
                  (double)g_practicalAdaptiveFourier.rho,
-                 (double)g_practicalAdaptiveFourier.raw_fourier_m,
+                 (double)(g_practicalAdaptiveFourier.raw_fourier_m * 1000.0f),
                  (unsigned int)g_practicalAdaptiveFourier.pll_valid,
                  (unsigned int)g_practicalAdaptiveFourier.protection_stop,
-                 PracticalAdaptiveFourierLifecycleName(g_practicalAdaptiveFourier.lifecycle),
-                 (unsigned long)g_practicalAdaptiveFourier.missed_deadlines);
-        UartPrint(msg);
+                 (unsigned int)g_practicalAdaptiveFourier.lifecycle);
+        if (length < 0 || (size_t)length >= sizeof(msg) ||
+            UartTryEnqueue(msg, (size_t)length) == 0U)
+            g_afTelemetryDrops++;
+    }
+    uint32_t totalCycles = DWT->CYCCNT - totalStart;
+    g_afUpdateCycles += totalCycles;
+    if (totalCycles > g_afUpdateMaxCycles)
+        g_afUpdateMaxCycles = totalCycles;
+    g_afTimedSamples++;
+    if ((uint64_t)lateness * g_afClockHz +
+        (uint64_t)totalCycles * 1000000U > (uint64_t)g_afClockHz * 5000U)
+    {
+        g_afDeadlineExceedances++;
+        practical_af_fault(&g_practicalAdaptiveFourier, ADAPTIVE_PLL_INPUT_TIMING_REJECTED);
+        UartPrint("af fault: update deadline exceeded; rearm required\r\n");
+    }
+    else if (g_practicalAdaptiveFourier.lifecycle == PRACTICAL_AF_FAULTED)
+    {
+        UartPrint("af fault: rejected sample or controller failure; rearm required\r\n");
+    }
+    else if (g_practicalAdaptiveFourier.lifecycle == PRACTICAL_AF_INHIBITED)
+    {
+        UartPrint("af inhibited: low-amplitude protection; rearm required\r\n");
     }
 }
 
@@ -5511,6 +5612,43 @@ static void PrintPracticalAdaptiveFourierDiagnostics(void)
              (unsigned long)g_practicalAdaptiveFourier.sensor_rejections,
              (unsigned long)g_practicalAdaptiveFourier.controller_errors);
     UartPrint(msg);
+    snprintf(msg, sizeof(msg),
+             "af_timing build=stage9.1-shadow hclk_hz=%lu tim2_clk_hz=%lu timer_hz=1000000 "
+             "clock_ok=%u controller_avg_us=%.1f controller_max_us=%.1f "
+             "update_avg_us=%.1f update_max_us=%.1f jitter_max_us=%lu\r\n",
+             (unsigned long)g_afClockHz, (unsigned long)g_afTimerHz,
+             (unsigned int)g_afTimingReady,
+             g_afTimedSamples && g_afClockHz ? (double)g_afControllerCycles * 1000000.0 /
+                 ((double)g_afTimedSamples * g_afClockHz) : 0.0,
+             g_afClockHz ? (double)g_afControllerMaxCycles * 1000000.0 / g_afClockHz : 0.0,
+             g_afTimedSamples && g_afClockHz ? (double)g_afUpdateCycles * 1000000.0 /
+                 ((double)g_afTimedSamples * g_afClockHz) : 0.0,
+             g_afClockHz ? (double)g_afUpdateMaxCycles * 1000000.0 / g_afClockHz : 0.0,
+             (unsigned long)g_afMaxJitterUs);
+    UartPrint(msg);
+    snprintf(msg, sizeof(msg),
+             "af_counts samples=%lu pll_valid=%lu missed_slots=%lu deadline_exceeded=%lu "
+             "sensor_rejected=%lu timing_rejected=%lu uart_errors=%lu telemetry_dropped=%lu fault=%u\r\n",
+             (unsigned long)g_afTimedSamples,
+             (unsigned long)g_practicalAdaptiveFourier.valid_pll_samples,
+             (unsigned long)g_practicalAdaptiveFourier.missed_deadlines,
+             (unsigned long)g_afDeadlineExceedances,
+             (unsigned long)g_practicalAdaptiveFourier.sensor_rejections,
+             (unsigned long)g_practicalAdaptiveFourier.timing_rejections,
+             (unsigned long)g_uartErrors, (unsigned long)g_afTelemetryDrops,
+             (unsigned int)g_practicalAdaptiveFourier.fault_status);
+    UartPrint(msg);
+}
+
+static uint8_t PracticalAfParseUnsigned(const char *text, unsigned long *value)
+{
+    char *end;
+    if (*text < '0' || *text > '9')
+        return 0U;
+    *value = strtoul(text, &end, 10);
+    while (*end == ' ' || *end == '\t')
+        end++;
+    return *end == '\0';
 }
 
 static uint8_t ProcessPracticalAdaptiveFourierCommand(char *line)
@@ -5520,9 +5658,18 @@ static uint8_t ProcessPracticalAdaptiveFourierCommand(char *line)
     if (sscanf(line, "af %31s", subcommand) >= 1)
     {
         char *cursor = line + 3U;
-        while (*cursor == ' ')
-        {
+        while (*cursor == ' ' || *cursor == '\t')
             cursor++;
+        while (*cursor != '\0' && *cursor != ' ' && *cursor != '\t')
+            cursor++;
+        while (*cursor == ' ' || *cursor == '\t')
+            cursor++;
+        if (*cursor != '\0' && strcmp(subcommand, "target") != 0 &&
+            strcmp(subcommand, "stroke") != 0 && strcmp(subcommand, "duration") != 0 &&
+            strcmp(subcommand, "shadow") != 0 && strcmp(subcommand, "trace") != 0)
+        {
+            UartPrint("af rejected: unexpected arguments\r\n");
+            return 1U;
         }
         if (strcmp(subcommand, "status") == 0)
         {
@@ -5559,7 +5706,7 @@ static uint8_t ProcessPracticalAdaptiveFourierCommand(char *line)
         {
             char *end;
             float value = strtof(cursor, &end);
-            while (*end == ' ')
+            while (*end == ' ' || *end == '\t')
             {
                 end++;
             }
@@ -5580,7 +5727,7 @@ static uint8_t ProcessPracticalAdaptiveFourierCommand(char *line)
         {
             char *end;
             float value = strtof(cursor, &end);
-            while (*end == ' ')
+            while (*end == ' ' || *end == '\t')
             {
                 end++;
             }
@@ -5600,9 +5747,8 @@ static uint8_t ProcessPracticalAdaptiveFourierCommand(char *line)
         if (strcmp(subcommand, "duration") == 0)
         {
             unsigned long value;
-            char extra;
             practical_af_config_t config = g_practicalAdaptiveFourier.config;
-            if (sscanf(cursor, "%lu %c", &value, &extra) == 1 &&
+            if (PracticalAfParseUnsigned(cursor, &value) &&
                 (value == 15U || value == 30U || value == 60U))
             {
                 config.duration_ms = (uint32_t)value * 1000U;
@@ -5624,17 +5770,30 @@ static uint8_t ProcessPracticalAdaptiveFourierCommand(char *line)
         if (strcmp(subcommand, "shadow") == 0)
         {
             unsigned long value;
-            char extra;
-            if (sscanf(cursor, "%lu %c", &value, &extra) == 1 && value <= 1U)
+            if (PracticalAfParseUnsigned(cursor, &value) && value <= 1U)
             {
-                practical_af_set_shadow_mode(&g_practicalAdaptiveFourier, value != 0U);
-                UartPrint(value != 0U ? "af shadow enabled: actuator remains inhibited\r\n"
-                                      : "af shadow disabled: motion inhibited\r\n");
+                if (practical_af_set_shadow_mode(&g_practicalAdaptiveFourier, value != 0U) != 0)
+                    UartPrint("af shadow rejected: controller active\r\n");
+                else
+                    UartPrint(value != 0U ? "af shadow enabled: actuator remains inhibited\r\n"
+                                          : "af shadow disabled: motion inhibited\r\n");
             }
             else
             {
                 UartPrint("usage: af shadow 0|1\r\n");
             }
+            return 1U;
+        }
+        if (strcmp(subcommand, "trace") == 0)
+        {
+            unsigned long value;
+            if (PracticalAfParseUnsigned(cursor, &value) && value <= 1U)
+            {
+                g_afTrace = (uint8_t)value;
+                UartPrint(value ? "af trace enabled at 10 Hz\r\n" : "af trace disabled\r\n");
+            }
+            else
+                UartPrint("usage: af trace 0|1\r\n");
             return 1U;
         }
         if (strcmp(subcommand, "motion") == 0)
@@ -5644,16 +5803,39 @@ static uint8_t ProcessPracticalAdaptiveFourierCommand(char *line)
         }
         if (strcmp(subcommand, "start") == 0)
         {
-            g_practicalAfLastUpdateMs = HAL_GetTick();
-            g_practicalAfStartedAtMs = HAL_GetTick();
-            int rc = practical_af_start(&g_practicalAdaptiveFourier, g_practicalAfStartedAtMs);
+            int rc;
+            if (!g_afTimingReady || !g_angleZeroValid || PivotMotionIsActive() != 0U ||
+                g_closedLoopFault != 0U)
+            {
+                UartPrint("af start rejected: timing, zero, motion or fault interlock\r\n");
+                return 1U;
+            }
+            rc = practical_af_start(&g_practicalAdaptiveFourier, HAL_GetTick());
+            if (rc == 0)
+            {
+                g_afZeroRaw = g_angleZeroRaw;
+                g_afAttempts = g_afMaxJitterUs = g_afDeadlineExceedances = 0U;
+                g_afTelemetryDrops = g_afTimedSamples = 0U;
+                g_afControllerMaxCycles = g_afUpdateMaxCycles = 0U;
+                g_afControllerCycles = g_afUpdateCycles = 0U;
+                diag_scheduler_init(&g_afScheduler, PracticalAfNowUs() + 5000U, 5000U);
+            }
             UartPrint(rc == 0 ? "af start accepted: shadow calculation only\r\n"
-                              : "af start rejected: LUT unavailable or shadow disabled\r\n");
+                              : "af start rejected: not idle, LUT unavailable or shadow disabled\r\n");
             return 1U;
         }
         if (strcmp(subcommand, "arm") == 0)
         {
-            UartPrint(practical_af_arm_shadow(&g_practicalAdaptiveFourier) == 0 ?
+            if (g_afAttempts == 0U || PracticalAfNowUs() - g_afPreviousSampleUs > 5060U ||
+                PivotMotionIsActive() != 0U || g_closedLoopFault != 0U ||
+                !g_angleZeroValid || g_angleZeroRaw != g_afZeroRaw)
+            {
+                if (PracticalAfIsActive() != 0U && g_afAttempts != 0U)
+                    practical_af_fault(&g_practicalAdaptiveFourier, ADAPTIVE_PLL_INPUT_STALE);
+                UartPrint("af arm rejected: stale sample or safety interlock\r\n");
+                return 1U;
+            }
+            UartPrint(practical_af_arm_shadow(&g_practicalAdaptiveFourier, HAL_GetTick()) == 0 ?
                       "af arm accepted: shadow armed, actuator remains inhibited\r\n" :
                       "af arm rejected: controller is not ready\r\n");
             return 1U;
@@ -5661,17 +5843,20 @@ static uint8_t ProcessPracticalAdaptiveFourierCommand(char *line)
         if (strcmp(subcommand, "stop") == 0)
         {
             practical_af_stop(&g_practicalAdaptiveFourier);
-            UartPrint("af stopped: normal shadow termination\r\n");
+            UartPrint(g_practicalAdaptiveFourier.lifecycle == PRACTICAL_AF_NORMAL_TERMINATION ?
+                      "af stopped: normal shadow termination\r\n" :
+                      "af stopped: fault or protection remains latched\r\n");
             return 1U;
         }
         if (strcmp(subcommand, "rearm") == 0)
         {
-            practical_af_rearm(&g_practicalAdaptiveFourier);
-            UartPrint("af rearmed: idle, explicit start required\r\n");
+            UartPrint(practical_af_rearm(&g_practicalAdaptiveFourier) == 0 ?
+                      "af rearmed: idle, explicit start required\r\n" :
+                      "af rearm rejected: controller active or no fault\r\n");
             return 1U;
         }
     }
-    UartPrint("usage: af status|config|diag|lp3|lp5|target <deg>|stroke <mm>|duration 15|30|60|shadow 0|1|start|arm|stop|rearm\r\n");
+    UartPrint("usage: af status|config|diag|lp3|lp5|target <deg>|stroke <mm>|duration 15|30|60|shadow 0|1|trace 0|1|start|arm|stop|rearm\r\n");
     return 1U;
 }
 

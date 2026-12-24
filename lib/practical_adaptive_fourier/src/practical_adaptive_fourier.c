@@ -4,6 +4,7 @@
 #include "excitation_scaling.h"
 #include "fourier_command.h"
 #include "fourier_scheduler.h"
+#include "diag_protocol.h"
 
 #include <math.h>
 #include <string.h>
@@ -32,7 +33,7 @@ int practical_af_reset(practical_af_state_t *state)
     }
     memset(state, 0, sizeof(*state));
     state->config = practical_af_default_config;
-    adaptive_pll_firmware_reset(&state->pll);
+    diag_pll_reset(&state->pll, DIAG_TIMING_TOLERANCE_US);
     if (amplitude_regulator_init(&state->regulator) != AMPLITUDE_REGULATOR_OK ||
         low_amplitude_init(&state->protection) != LOW_AMPLITUDE_OK)
     {
@@ -99,17 +100,15 @@ int practical_af_set_config(practical_af_state_t *state,
     return 0;
 }
 
-void practical_af_set_shadow_mode(practical_af_state_t *state, bool enabled)
+int practical_af_set_shadow_mode(practical_af_state_t *state, bool enabled)
 {
-    if (state != NULL)
+    if (state == NULL || (state->lifecycle >= PRACTICAL_AF_WAITING_FOR_MOTION &&
+                          state->lifecycle <= PRACTICAL_AF_ARMED_SHADOW))
     {
-        state->config.shadow_mode = enabled;
-        if (!enabled)
-        {
-            state->motion_authorized = false;
-            state->lifecycle = PRACTICAL_AF_INHIBITED;
-        }
+        return 1;
     }
+    state->config.shadow_mode = enabled;
+    return 0;
 }
 
 int practical_af_start(practical_af_state_t *state, uint32_t now_ms)
@@ -117,6 +116,11 @@ int practical_af_start(practical_af_state_t *state, uint32_t now_ms)
     if (state == NULL)
     {
         return 1;
+    }
+    if (state->lifecycle != PRACTICAL_AF_IDLE &&
+        state->lifecycle != PRACTICAL_AF_NORMAL_TERMINATION)
+    {
+        return 4;
     }
     if (!state->lut_ready)
     {
@@ -128,7 +132,7 @@ int practical_af_start(practical_af_state_t *state, uint32_t now_ms)
         state->lifecycle = PRACTICAL_AF_INHIBITED;
         return 3;
     }
-    adaptive_pll_firmware_reset(&state->pll);
+    diag_pll_reset(&state->pll, DIAG_TIMING_TOLERANCE_US);
     (void)amplitude_regulator_init(&state->regulator);
     (void)low_amplitude_init(&state->protection);
     state->schedule_index = 0U;
@@ -137,11 +141,22 @@ int practical_af_start(practical_af_state_t *state, uint32_t now_ms)
     state->start_ms = now_ms;
     state->motion_authorized = false;
     state->protection_stop = false;
+    state->measurement_valid = false;
+    state->pll_valid = false;
+    state->phase_rad = state->frequency_rad_s = state->amplitude_rad = 0.0;
+    state->scaling = state->rho = state->raw_fourier_m = 0.0f;
+    state->motion_authorized_m = 0.0f;
+    state->fault_status = ADAPTIVE_PLL_INPUT_ACCEPTED;
+    state->missed_deadlines = 0U;
+    state->sensor_rejections = 0U;
+    state->timing_rejections = 0U;
+    state->controller_errors = 0U;
+    state->valid_pll_samples = 0U;
     state->lifecycle = PRACTICAL_AF_WAITING_FOR_MOTION;
     return 0;
 }
 
-int practical_af_arm_shadow(practical_af_state_t *state)
+int practical_af_arm_shadow(practical_af_state_t *state, uint32_t now_ms)
 {
     if (state == NULL)
     {
@@ -152,12 +167,14 @@ int practical_af_arm_shadow(practical_af_state_t *state)
         state->lifecycle = PRACTICAL_AF_INHIBITED;
         return 2;
     }
-    if (state->lifecycle != PRACTICAL_AF_READY)
+    if (state->lifecycle != PRACTICAL_AF_READY || !state->pll_valid ||
+        !state->measurement_valid || state->protection_stop)
     {
         return 3;
     }
     state->protection_stop = false;
     state->motion_authorized = false;
+    state->start_ms = now_ms;
     state->lifecycle = PRACTICAL_AF_ARMED_SHADOW;
     return 0;
 }
@@ -170,32 +187,50 @@ void practical_af_stop(practical_af_state_t *state)
     }
     state->motion_authorized = false;
     state->raw_fourier_m = 0.0f;
+    state->scaling = 0.0f;
+    state->rho = 0.0f;
     state->motion_authorized_m = 0.0f;
-    state->lifecycle = PRACTICAL_AF_NORMAL_TERMINATION;
+    if (state->lifecycle != PRACTICAL_AF_FAULTED &&
+        state->lifecycle != PRACTICAL_AF_INHIBITED)
+    {
+        state->lifecycle = PRACTICAL_AF_NORMAL_TERMINATION;
+    }
 }
 
-void practical_af_rearm(practical_af_state_t *state)
+void practical_af_fault(practical_af_state_t *state, adaptive_pll_input_status_t reason)
 {
-    if (state == NULL)
+    if (state != NULL)
     {
-        return;
+        state->lifecycle = PRACTICAL_AF_FAULTED;
+        state->fault_status = reason;
+        state->motion_authorized = false;
+        state->motion_authorized_m = 0.0f;
+        state->raw_fourier_m = 0.0f;
+        state->measurement_valid = false;
+        state->pll_valid = false;
+        diag_pll_reset(&state->pll, DIAG_TIMING_TOLERANCE_US);
     }
+}
+
+int practical_af_rearm(practical_af_state_t *state)
+{
+    if (state == NULL || (state->lifecycle != PRACTICAL_AF_FAULTED &&
+                          state->lifecycle != PRACTICAL_AF_INHIBITED &&
+                          state->lifecycle != PRACTICAL_AF_NORMAL_TERMINATION))
+        return 1;
     (void)low_amplitude_init(&state->protection);
     state->protection_stop = false;
     state->motion_authorized = false;
-    if (state->lifecycle == PRACTICAL_AF_FAULTED ||
-        state->lifecycle == PRACTICAL_AF_INHIBITED)
-    {
-        state->lifecycle = PRACTICAL_AF_IDLE;
-    }
+    state->lifecycle = PRACTICAL_AF_IDLE;
+    return 0;
 }
 
 practical_af_output_t practical_af_step(practical_af_state_t *state,
                                         const practical_af_sample_t *sample)
 {
     practical_af_output_t output = {0};
-    adaptive_pll_firmware_input_t pll_input = {0};
-    adaptive_pll_firmware_output_t pll_output;
+    diag_pll_input_t pll_input = {0};
+    diag_pll_result_t pll_output;
     fourier_scheduler_output_t scheduler_output = {0};
     actuator_compensation_input_t compensation_input = {0};
     actuator_compensation_output_t compensation_output = {0};
@@ -207,6 +242,10 @@ practical_af_output_t practical_af_step(practical_af_state_t *state,
     fourier_command_output_t command_output = {0};
     low_amplitude_input_t protection_input = {0};
     low_amplitude_output_t protection_output = {0};
+    fourier_scheduler_status_t scheduler_status;
+    actuator_compensation_status_t compensation_status;
+    excitation_scaling_status_t scaling_status;
+    fourier_command_status_t command_status;
     size_t i;
 
     if (state == NULL)
@@ -234,35 +273,31 @@ practical_af_output_t practical_af_step(practical_af_state_t *state,
         return output;
     }
 
-    state->schedule_index++;
-    state->attempt_index++;
-    state->scheduled_time_us += PRACTICAL_ADAPTIVE_FOURIER_PERIOD_US;
-
     if (sample != NULL)
     {
-        pll_input.sample_available = sample->theta_valid;
-        pll_input.read_attempted = sample->sensor_read_succeeded;
-        pll_input.attempt_index_valid = true;
+        state->schedule_index = sample->schedule_index;
+        state->attempt_index = sample->attempt_index;
+        state->scheduled_time_us = sample->scheduled_time_us;
+        pll_input.attempted = true;
         pll_input.sensor_read_succeeded = sample->sensor_read_succeeded;
         pll_input.measurement_valid = sample->theta_valid;
-        pll_input.measurement_fresh = sample->measurement_fresh;
         pll_input.zero_reference_valid = sample->zero_reference_valid;
-        pll_input.timing_accepted = sample->timing_accepted;
-        pll_input.session_index_valid = true;
         pll_input.session_index = 0U;
-        pll_input.schedule_index = state->schedule_index;
-        pll_input.attempt_index = state->attempt_index;
-        pll_input.scheduled_time_us = state->scheduled_time_us;
-        pll_input.measured_time_us = sample->measured_time_us;
+        pll_input.schedule_index = sample->schedule_index;
+        pll_input.attempt_index = sample->attempt_index;
+        pll_input.scheduled_time_us = sample->scheduled_time_us;
+        pll_input.actual_time_us = sample->measured_time_us;
         pll_input.theta_rad = sample->theta_rad;
     }
-    else
+    if (sample == NULL || !sample->measurement_fresh || !sample->timing_accepted)
     {
-        pll_input.sample_available = false;
-        pll_input.measurement_valid = false;
+        state->timing_rejections++;
+        practical_af_fault(state, ADAPTIVE_PLL_INPUT_TIMING_REJECTED);
+        output.lifecycle = state->lifecycle;
+        return output;
     }
 
-    pll_output = adaptive_pll_firmware_update(&state->pll, &pll_input);
+    pll_output = diag_pll_update(&state->pll, &pll_input);
     state->measurement_valid = pll_output.accepted;
     state->pll_valid = pll_output.estimate.valid;
     state->phase_rad = pll_output.estimate.phi_rad;
@@ -271,10 +306,14 @@ practical_af_output_t practical_af_step(practical_af_state_t *state,
 
     if (!pll_output.accepted)
     {
-        state->sensor_rejections++;
-        state->raw_fourier_m = 0.0f;
-        state->motion_authorized_m = 0.0f;
-        state->lifecycle = PRACTICAL_AF_ACQUIRING_PLL;
+        if (!pll_output.timing_accepted ||
+            pll_output.status == ADAPTIVE_PLL_INPUT_SCHEDULE_DISCONTINUITY ||
+            pll_output.status == ADAPTIVE_PLL_INPUT_TIMESTAMP_DISCONTINUITY ||
+            pll_output.status == ADAPTIVE_PLL_INPUT_ATTEMPT_DISCONTINUITY)
+            state->timing_rejections++;
+        else
+            state->sensor_rejections++;
+        practical_af_fault(state, pll_output.status);
         output.controller_updated = true;
         output.lifecycle = state->lifecycle;
         return output;
@@ -282,6 +321,13 @@ practical_af_output_t practical_af_step(practical_af_state_t *state,
 
     if (!pll_output.estimate.valid)
     {
+        if (state->lifecycle == PRACTICAL_AF_READY ||
+            state->lifecycle == PRACTICAL_AF_ARMED_SHADOW)
+        {
+            practical_af_fault(state, ADAPTIVE_PLL_INPUT_REJECTED);
+            output.lifecycle = state->lifecycle;
+            return output;
+        }
         state->lifecycle = PRACTICAL_AF_ACQUIRING_PLL;
     }
     else if (state->lifecycle == PRACTICAL_AF_WAITING_FOR_MOTION ||
@@ -289,14 +335,15 @@ practical_af_output_t practical_af_step(practical_af_state_t *state,
     {
         state->lifecycle = PRACTICAL_AF_READY;
     }
+    if (pll_output.estimate.valid)
+        state->valid_pll_samples++;
 
-    if (fourier_scheduler_evaluate(state->amplitude_rad, pll_output.estimate.valid,
-                                    state->config.stroke_mm, state->config.mode,
-                                    &scheduler_output) != FOURIER_SCHEDULER_OK &&
-        scheduler_output.coefficients_mm[0] == 0.0)
-    {
-        state->controller_errors++;
-    }
+    scheduler_status = fourier_scheduler_evaluate(state->amplitude_rad, true,
+                                                   state->config.stroke_mm,
+                                                   state->config.mode, &scheduler_output);
+    if (scheduler_status != FOURIER_SCHEDULER_OK &&
+        scheduler_status != FOURIER_SCHEDULER_AMPLITUDE_CLAMPED)
+        goto controller_failure;
     for (i = 0U; i < 5U; ++i)
     {
         compensation_input.coefficients_mm[i] = (float)scheduler_output.coefficients_mm[i];
@@ -307,13 +354,12 @@ practical_af_output_t practical_af_step(practical_af_state_t *state,
     compensation_input.regularizer_tau_s = 0.0001f;
     compensation_input.mode = state->config.mode;
     compensation_input.pll_valid = pll_output.estimate.valid;
-    compensation_input.coefficients_available = pll_output.estimate.valid;
+    compensation_input.coefficients_available = true;
 
-    if (actuator_compensation_evaluate(&compensation_input, &compensation_output) !=
-        ACTUATOR_COMPENSATION_OK)
-    {
-        state->controller_errors++;
-    }
+    compensation_status = actuator_compensation_evaluate(&compensation_input, &compensation_output);
+    if (compensation_status != ACTUATOR_COMPENSATION_OK &&
+        compensation_status != ACTUATOR_COMPENSATION_PLL_INVALID)
+        goto controller_failure;
     for (i = 0U; i < 5U; ++i)
     {
         scaling_input.coefficients_mm[i] = compensation_input.coefficients_mm[i];
@@ -334,18 +380,13 @@ practical_af_output_t practical_af_step(practical_af_state_t *state,
     scaling_input.margin = state->config.margin;
     scaling_input.mode = state->config.mode;
     scaling_input.pll_valid = pll_output.estimate.valid;
-    scaling_input.coefficients_available = pll_output.estimate.valid;
-    scaling_input.compensation_available = pll_output.estimate.valid;
-    if (excitation_scaling_evaluate(&scaling_input, &scaling_output) ==
-        EXCITATION_SCALING_OK)
-    {
-        state->scaling = scaling_output.gain;
-    }
-    else
-    {
-        state->scaling = 0.0f;
-        state->controller_errors++;
-    }
+    scaling_input.coefficients_available = true;
+    scaling_input.compensation_available = true;
+    scaling_status = excitation_scaling_evaluate(&scaling_input, &scaling_output);
+    if (scaling_status != EXCITATION_SCALING_OK &&
+        scaling_status != EXCITATION_SCALING_PLL_INVALID)
+        goto controller_failure;
+    state->scaling = scaling_output.gain;
 
     regulator_input.amplitude_rad = state->amplitude_rad;
     regulator_input.target_deg = state->config.target_deg;
@@ -362,8 +403,7 @@ practical_af_output_t practical_af_step(practical_af_state_t *state,
     }
     else
     {
-        state->rho = 0.0f;
-        state->controller_errors++;
+        goto controller_failure;
     }
 
     command_input.amplitude_rad = (float)state->amplitude_rad;
@@ -375,21 +415,12 @@ practical_af_output_t practical_af_step(practical_af_state_t *state,
     command_input.ramp_time_s = 1.0f;
     command_input.mode = state->config.mode;
     command_input.pll_valid = pll_output.estimate.valid;
-    command_input.coefficients_available = pll_output.estimate.valid;
-    command_input.gain_available = pll_output.estimate.valid;
-    if (fourier_command_evaluate(&command_input, &command_output) ==
-        FOURIER_COMMAND_OK)
-    {
-        state->raw_fourier_m = command_output.raw_m;
-    }
-    else
-    {
-        state->raw_fourier_m = 0.0f;
-        if (pll_output.estimate.valid)
-        {
-            state->controller_errors++;
-        }
-    }
+    command_input.coefficients_available = true;
+    command_input.gain_available = true;
+    command_status = fourier_command_evaluate(&command_input, &command_output);
+    if (command_status != FOURIER_COMMAND_OK && command_status != FOURIER_COMMAND_PLL_INVALID)
+        goto controller_failure;
+    state->raw_fourier_m = command_output.raw_m;
 
     if (state->lifecycle == PRACTICAL_AF_ARMED_SHADOW)
     {
@@ -405,13 +436,13 @@ practical_af_output_t practical_af_step(practical_af_state_t *state,
         }
         else
         {
-            state->protection_stop = true;
-            state->controller_errors++;
+            goto controller_failure;
         }
-    }
-    else
-    {
-        state->protection_stop = false;
+        if (state->protection_stop)
+        {
+            state->lifecycle = PRACTICAL_AF_INHIBITED;
+            state->raw_fourier_m = 0.0f;
+        }
     }
 
     state->motion_authorized = false;
@@ -422,6 +453,12 @@ practical_af_output_t practical_af_step(practical_af_state_t *state,
     output.motion_authorized = false;
     output.raw_fourier_m = state->raw_fourier_m;
     output.motion_authorized_m = 0.0f;
+    output.lifecycle = state->lifecycle;
+    return output;
+
+controller_failure:
+    state->controller_errors++;
+    practical_af_fault(state, ADAPTIVE_PLL_INPUT_REJECTED);
     output.lifecycle = state->lifecycle;
     return output;
 }

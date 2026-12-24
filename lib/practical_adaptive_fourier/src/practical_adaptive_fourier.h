@@ -2,6 +2,7 @@
 #define PRACTICAL_ADAPTIVE_FOURIER_H
 
 #include "adaptive_pll.h"
+#include "diag_pll_integration.h"
 #include "amplitude_regulator.h"
 #include "low_amplitude_protection.h"
 
@@ -41,7 +42,7 @@ typedef struct
 
 typedef struct
 {
-    adaptive_pll_firmware_state_t pll;
+    diag_pll_state_t pll;
     amplitude_regulator_state_t regulator;
     low_amplitude_state_t protection;
     practical_af_config_t config;
@@ -58,6 +59,9 @@ typedef struct
     uint32_t missed_deadlines;
     uint32_t sensor_rejections;
     uint32_t controller_errors;
+    uint32_t timing_rejections;
+    uint32_t valid_pll_samples;
+    adaptive_pll_input_status_t fault_status;
     double phase_rad;
     double frequency_rad_s;
     double amplitude_rad;
@@ -77,6 +81,8 @@ typedef struct
     bool timing_accepted;
     uint64_t measured_time_us;
     uint64_t scheduled_time_us;
+    uint32_t schedule_index;
+    uint32_t attempt_index;
     uint32_t now_ms;
 } practical_af_sample_t;
 
@@ -94,12 +100,13 @@ typedef struct
 int practical_af_init(practical_af_state_t *state);
 int practical_af_reset(practical_af_state_t *state);
 int practical_af_start(practical_af_state_t *state, uint32_t now_ms);
-int practical_af_arm_shadow(practical_af_state_t *state);
+int practical_af_arm_shadow(practical_af_state_t *state, uint32_t now_ms);
 void practical_af_stop(practical_af_state_t *state);
-void practical_af_rearm(practical_af_state_t *state);
+int practical_af_rearm(practical_af_state_t *state);
+void practical_af_fault(practical_af_state_t *state, adaptive_pll_input_status_t reason);
 int practical_af_set_config(practical_af_state_t *state,
                             const practical_af_config_t *config);
-void practical_af_set_shadow_mode(practical_af_state_t *state, bool enabled);
+int practical_af_set_shadow_mode(practical_af_state_t *state, bool enabled);
 practical_af_output_t practical_af_step(practical_af_state_t *state,
                                         const practical_af_sample_t *sample);
 
