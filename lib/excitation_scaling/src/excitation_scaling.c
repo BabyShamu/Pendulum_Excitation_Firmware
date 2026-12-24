@@ -12,6 +12,39 @@
 #endif
 _Static_assert(sizeof(float) == 4U, "Excitation scaling requires 4-byte floats");
 
+static float v41_sine[129][EXCITATION_SCALING_HARMONICS];
+static float v41_cosine[129][EXCITATION_SCALING_HARMONICS];
+static bool v41_ready;
+
+int excitation_scaling_lut_init(void)
+{
+    static const float n[EXCITATION_SCALING_HARMONICS] =
+        {1.0f, 3.0f, 5.0f, 7.0f, 9.0f};
+    const float pi = 3.14159265358979323846f;
+
+    v41_ready = false;
+    for (unsigned int j = 0U; j <= 128U; ++j)
+    {
+        const float p = (((float)j * 2.0f) * pi) / 256.0f;
+        for (size_t i = 0U; i < EXCITATION_SCALING_HARMONICS; ++i)
+        {
+            v41_sine[j][i] = sinf(p * n[i]);
+            v41_cosine[j][i] = cosf(p * n[i]);
+            if (!isfinite(v41_sine[j][i]) || !isfinite(v41_cosine[j][i]))
+            {
+                return 1;
+            }
+        }
+    }
+    v41_ready = true;
+    return 0;
+}
+
+int excitation_scaling_lut_ready(void)
+{
+    return v41_ready ? 1 : 0;
+}
+
 excitation_scaling_status_t excitation_scaling_evaluate(
     const excitation_scaling_input_t *input,
     excitation_scaling_output_t *output)
@@ -38,6 +71,13 @@ excitation_scaling_status_t excitation_scaling_evaluate(
     if (input == NULL)
     {
         return EXCITATION_SCALING_INVALID_ARGUMENT;
+    }
+    if (!v41_ready)
+    {
+        if (excitation_scaling_lut_init() != 0)
+        {
+            return EXCITATION_SCALING_NUMERICAL_OVERFLOW;
+        }
     }
     if (!input->pll_valid)
     {
@@ -107,12 +147,11 @@ excitation_scaling_status_t excitation_scaling_evaluate(
     e = (step * step) / 8.0f;
     for (j = 0U; j <= 128U; ++j)
     {
-        const float p = (((float)j * 2.0f) * pi) / 256.0f;
         float sums[EXCITATION_SCALING_CONSTRAINTS] = {0.0f, 0.0f, 0.0f, 0.0f};
         for (i = 0U; i < EXCITATION_SCALING_HARMONICS; ++i)
         {
-            const float sn = sinf(p * n[i]);
-            const float cn = cosf(p * n[i]);
+            const float sn = v41_sine[j][i];
+            const float cn = v41_cosine[j][i];
             sums[0] += sn * c[i];
             sums[1] += (cn * om[i]) * c[i];
             sums[2] += sn * input->compensated_real_m[i] +

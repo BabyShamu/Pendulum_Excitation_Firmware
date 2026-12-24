@@ -33,22 +33,35 @@ int v41_scaling_table_init(void)
 }
 
 '''
-    original = replace_once(
-        original, "excitation_scaling_status_t excitation_scaling_evaluate(",
-        init + "excitation_scaling_status_t excitation_scaling_evaluate(")
+    if "v41_scaling_table_init" not in original:
+        original = replace_once(
+            original, "excitation_scaling_status_t excitation_scaling_evaluate(",
+            init + "excitation_scaling_status_t excitation_scaling_evaluate(")
     original = replace_once(
         original, "    for (j = 0U; j <= 128U; ++j)\n",
         "    if (!v41_ready) return EXCITATION_SCALING_NUMERICAL_OVERFLOW;\n"
         "    for (j = 0U; j <= 128U; ++j)\n")
-    original = replace_once(
-        original, "        const float p = (((float)j * 2.0f) * pi) / 256.0f;\n"
-                  "        float sums",
-        "        float sums")
-    original = replace_once(
-        original, "            const float sn = sinf(p * n[i]);\n"
-                  "            const float cn = cosf(p * n[i]);",
-        "            const float sn = v41_sine[j][i];\n"
-        "            const float cn = v41_cosine[j][i];")
+    old_loop = ("        const float p = (((float)j * 2.0f) * pi) / 256.0f;\n"
+                "        float sums")
+    if old_loop in original:
+        original = replace_once(original, old_loop, "        float sums")
+    old_trig = ("            const float sn = sinf(p * n[i]);\n"
+                "            const float cn = cosf(p * n[i]);")
+    if old_trig in original:
+        original = replace_once(
+            original, old_trig,
+            "            const float sn = v41_sine[j][i];\n"
+            "            const float cn = v41_cosine[j][i];")
+    auto_init = (r'''    if (!v41_ready)
+    {
+        if (excitation_scaling_lut_init() != 0)
+        {
+            return EXCITATION_SCALING_NUMERICAL_OVERFLOW;
+        }
+    }
+''')
+    if auto_init in original:
+        original = replace_once(original, auto_init, "")
     return original
 
 

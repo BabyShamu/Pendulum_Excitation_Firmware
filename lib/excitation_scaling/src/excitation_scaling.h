@@ -60,4 +60,9 @@ excitation_scaling_status_t excitation_scaling_evaluate(
     const excitation_scaling_input_t *input,
     excitation_scaling_output_t *output);
 
+/* V4.1 binary32 lookup-table initialization. Call once at production startup.
+ * Excitation evaluation requires a successful initialization. */
+int excitation_scaling_lut_init(void);
+int excitation_scaling_lut_ready(void);
+
 #endif

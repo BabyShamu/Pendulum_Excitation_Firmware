@@ -1,4 +1,5 @@
 #include "auto_resonance_v2.h"
+#include "practical_adaptive_fourier.h"
 #include "stm32g4xx_hal.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -329,6 +330,11 @@ static void PrintSwitches(void);
 static void ReportSwitchChanges(void);
 static void PrintAngle(void);
 static void PrintLiveTelemetry(void);
+static void UpdatePracticalAdaptiveFourier(void);
+static void PrintPracticalAdaptiveFourierStatus(void);
+static void PrintPracticalAdaptiveFourierConfig(void);
+static void PrintPracticalAdaptiveFourierDiagnostics(void);
+static uint8_t ProcessPracticalAdaptiveFourierCommand(char *line);
 static void SetAngleZero(void);
 static float RelativeAngleDegrees(uint16_t rawAngle);
 static void UartPrint(const char *text);
@@ -471,6 +477,11 @@ static float g_parametricClosedLoopQuadAgcLogGain = 0.0f;
 static float g_parametricClosedLoopRateLimitedRad = 0.0f;
 static PhaseTrackedSineState g_phaseTrackedSine = {0};
 static uint8_t g_liveTelemetry = 0U;
+static practical_af_state_t g_practicalAdaptiveFourier = {0};
+static uint32_t g_practicalAfLastUpdateMs = 0U;
+static uint32_t g_practicalAfLastTelemetryMs = 0U;
+static uint32_t g_practicalAfStartedAtMs = 0U;
+static uint32_t g_practicalAfDeadlineMisses = 0U;
 static uint8_t g_recording = 0U;
 static uint8_t g_suppressPromptOnce = 0U;
 static uint32_t g_lastLiveMs = 0U;
@@ -643,6 +654,14 @@ int main(void)
         UartPrint("AS5600 unavailable after bounded startup probe\r\n");
     }
     SetAngleZero();
+    if (practical_af_init(&g_practicalAdaptiveFourier) == 0)
+    {
+        UartPrint("practical adaptive Fourier LUT initialized: shadow mode enabled, motion inhibited\r\n");
+    }
+    else
+    {
+        UartPrint("practical adaptive Fourier LUT initialization failed: controller faulted\r\n");
+    }
     UartPrint("Stepper control ready\r\n");
     PrintHelp();
     UartPrint("> ");
@@ -675,6 +694,7 @@ int main(void)
 
         PollUart();
         SensorSessionObserve();
+        UpdatePracticalAdaptiveFourier();
         ReportUartTxOverflow();
         PrintLiveTelemetry();
 
@@ -4044,6 +4064,8 @@ static void PrintHelp(void)
     UartPrint("EXPERIMENT CONTROLLERS:\r\n");
     UartPrint("  parametric classic|enhanced|ar1|ar2|ar3 <amp_mm> <phase_deg>\r\n");
     UartPrint("  sine <amp_mm> <frequency_hz> | sine stop\r\n");
+    UartPrint("  af lp3|lp5 | af target <deg> | af stroke <mm>\r\n");
+    UartPrint("  af duration 15|30|60 | af shadow 0|1 | af start|arm|stop|status|diag|config\r\n");
     UartPrint("DIAGNOSTICS:\r\n");
     UartPrint("  diag [param start|param stop|trajectory <amp> <freq> <duration>]\r\n");
     UartPrint("  param_trace 0|1 | ar_trace 0|10|20|...|50\r\n");
@@ -5330,6 +5352,329 @@ static float RelativeAngleDegrees(uint16_t rawAngle)
     return (float)relativeRaw * 360.0f / 4096.0f;
 }
 
+static const char *PracticalAdaptiveFourierLifecycleName(practical_af_lifecycle_t lifecycle)
+{
+    switch (lifecycle)
+    {
+    case PRACTICAL_AF_IDLE: return "idle";
+    case PRACTICAL_AF_WAITING_FOR_MOTION: return "waiting_motion";
+    case PRACTICAL_AF_ACQUIRING_PLL: return "acquiring_pll";
+    case PRACTICAL_AF_READY: return "ready";
+    case PRACTICAL_AF_ARMED_SHADOW: return "armed_shadow";
+    case PRACTICAL_AF_NORMAL_TERMINATION: return "normal_termination";
+    case PRACTICAL_AF_INHIBITED: return "inhibited";
+    case PRACTICAL_AF_FAULTED: return "faulted";
+    default: return "unknown";
+    }
+}
+
+static void UpdatePracticalAdaptiveFourier(void)
+{
+    practical_af_lifecycle_t lifecycle = g_practicalAdaptiveFourier.lifecycle;
+    if (lifecycle == PRACTICAL_AF_IDLE ||
+        lifecycle == PRACTICAL_AF_NORMAL_TERMINATION ||
+        lifecycle == PRACTICAL_AF_INHIBITED ||
+        lifecycle == PRACTICAL_AF_FAULTED)
+    {
+        return;
+    }
+
+    uint32_t now = HAL_GetTick();
+    if (g_practicalAfLastUpdateMs == 0U)
+    {
+        g_practicalAfLastUpdateMs = now;
+        return;
+    }
+    uint32_t elapsed = now - g_practicalAfLastUpdateMs;
+    if (elapsed < 5U)
+    {
+        return;
+    }
+    if (elapsed > 7U)
+    {
+        g_practicalAfDeadlineMisses++;
+        g_practicalAdaptiveFourier.missed_deadlines++;
+    }
+    g_practicalAfLastUpdateMs = now;
+
+    uint16_t angle;
+    HAL_StatusTypeDef readStatus = AS5600_ReadAngle(&angle);
+    practical_af_sample_t sample = {0};
+    sample.sensor_read_succeeded = readStatus == HAL_OK;
+    sample.theta_valid = sample.sensor_read_succeeded && g_angleZeroValid != 0U;
+    sample.measurement_fresh = sample.theta_valid;
+    sample.zero_reference_valid = g_angleZeroValid != 0U;
+    sample.timing_accepted = elapsed >= 3U && elapsed <= 8U;
+    sample.measured_time_us = (uint64_t)now * 1000U;
+    sample.scheduled_time_us = g_practicalAdaptiveFourier.scheduled_time_us +
+                               PRACTICAL_ADAPTIVE_FOURIER_PERIOD_US;
+    sample.now_ms = now;
+    if (sample.theta_valid)
+    {
+        sample.theta_rad = RelativeAngleDegrees(angle) * (PI_F / 180.0f);
+    }
+    else
+    {
+        sample.theta_rad = 0.0f;
+        g_practicalAdaptiveFourier.sensor_rejections++;
+    }
+
+    (void)practical_af_step(&g_practicalAdaptiveFourier, &sample);
+
+    if (g_liveTelemetry != 0U &&
+        (uint32_t)(now - g_practicalAfLastTelemetryMs) >= 100U)
+    {
+        g_practicalAfLastTelemetryMs = now;
+        char msg[320];
+        snprintf(msg, sizeof(msg),
+                 "af_telemetry sample=%lu time_ms=%lu angle_deg=%.2f phase_rad=%.4f "
+                 "frequency_rad_s=%.4f amplitude_deg=%.2f target_deg=%.2f scale=%.6f "
+                 "rho=%.6f raw_m=%.6f motion_m=0.000000 pll_valid=%u "
+                 "protection=%u lifecycle=%s missed=%lu\r\n",
+                 (unsigned long)g_practicalAdaptiveFourier.schedule_index,
+                 (unsigned long)now,
+                 (double)(sample.theta_valid ? sample.theta_rad * 180.0f / PI_F : NAN),
+                 (double)g_practicalAdaptiveFourier.phase_rad,
+                 (double)g_practicalAdaptiveFourier.frequency_rad_s,
+                 (double)(g_practicalAdaptiveFourier.amplitude_rad * 180.0 / PI_F),
+                 g_practicalAdaptiveFourier.config.target_deg,
+                 (double)g_practicalAdaptiveFourier.scaling,
+                 (double)g_practicalAdaptiveFourier.rho,
+                 (double)g_practicalAdaptiveFourier.raw_fourier_m,
+                 (unsigned int)g_practicalAdaptiveFourier.pll_valid,
+                 (unsigned int)g_practicalAdaptiveFourier.protection_stop,
+                 PracticalAdaptiveFourierLifecycleName(g_practicalAdaptiveFourier.lifecycle),
+                 (unsigned long)g_practicalAdaptiveFourier.missed_deadlines);
+        UartPrint(msg);
+    }
+}
+
+static void PrintPracticalAdaptiveFourierStatus(void)
+{
+    char msg[260];
+    snprintf(msg, sizeof(msg),
+             "af_status lifecycle=%s shadow=%u motion_authorized=%u pll_valid=%u "
+             "protection=%u lut_ready=%u schedule=%lu missed=%lu sensor_rejections=%lu controller_errors=%lu\r\n",
+             PracticalAdaptiveFourierLifecycleName(g_practicalAdaptiveFourier.lifecycle),
+             (unsigned int)g_practicalAdaptiveFourier.config.shadow_mode,
+             (unsigned int)g_practicalAdaptiveFourier.motion_authorized,
+             (unsigned int)g_practicalAdaptiveFourier.pll_valid,
+             (unsigned int)g_practicalAdaptiveFourier.protection_stop,
+             (unsigned int)g_practicalAdaptiveFourier.lut_ready,
+             (unsigned long)g_practicalAdaptiveFourier.schedule_index,
+             (unsigned long)g_practicalAdaptiveFourier.missed_deadlines,
+             (unsigned long)g_practicalAdaptiveFourier.sensor_rejections,
+             (unsigned long)g_practicalAdaptiveFourier.controller_errors);
+    UartPrint(msg);
+}
+
+static void PrintPracticalAdaptiveFourierConfig(void)
+{
+    char msg[260];
+    snprintf(msg, sizeof(msg),
+             "af_config lp=%u target_deg=%.2f stroke_mm=%.2f duration_ms=%lu "
+             "regulator=%u ki=%.6f kp=%.6f shadow=%u max_speed_rad_s=%.2f "
+             "accel_limit_m_s2=%.2f\r\n",
+             g_practicalAdaptiveFourier.config.mode,
+             g_practicalAdaptiveFourier.config.target_deg,
+             (double)g_practicalAdaptiveFourier.config.stroke_mm,
+             (unsigned long)g_practicalAdaptiveFourier.config.duration_ms,
+             (unsigned int)g_practicalAdaptiveFourier.config.regulator_enabled,
+             (double)g_practicalAdaptiveFourier.config.ki,
+             (double)g_practicalAdaptiveFourier.config.kp,
+             (unsigned int)g_practicalAdaptiveFourier.config.shadow_mode,
+             (double)g_practicalAdaptiveFourier.config.motor_speed_limit_rad_s,
+             (double)g_practicalAdaptiveFourier.config.motor_acceleration_limit_m_s2);
+    UartPrint(msg);
+}
+
+static void PrintPracticalAdaptiveFourierDiagnostics(void)
+{
+    char msg[320];
+    snprintf(msg, sizeof(msg),
+             "af_diag lifecycle=%s phase_rad=%.6f frequency_rad_s=%.6f "
+             "amplitude_deg=%.6f target_deg=%.2f scale=%.6f rho=%.6f "
+             "raw_m=%.6f actual_position_mm=%.3f pll_valid=%u "
+             "zero_valid=%u missed=%lu sensor_rejections=%lu controller_errors=%lu\r\n",
+             PracticalAdaptiveFourierLifecycleName(g_practicalAdaptiveFourier.lifecycle),
+             (double)g_practicalAdaptiveFourier.phase_rad,
+             (double)g_practicalAdaptiveFourier.frequency_rad_s,
+             (double)(g_practicalAdaptiveFourier.amplitude_rad * 180.0 / PI_F),
+             g_practicalAdaptiveFourier.config.target_deg,
+             (double)g_practicalAdaptiveFourier.scaling,
+             (double)g_practicalAdaptiveFourier.rho,
+             (double)g_practicalAdaptiveFourier.raw_fourier_m,
+             (double)((float)g_positionSteps / g_stepsPerMm),
+             (unsigned int)g_practicalAdaptiveFourier.pll_valid,
+             (unsigned int)g_angleZeroValid,
+             (unsigned long)g_practicalAdaptiveFourier.missed_deadlines,
+             (unsigned long)g_practicalAdaptiveFourier.sensor_rejections,
+             (unsigned long)g_practicalAdaptiveFourier.controller_errors);
+    UartPrint(msg);
+}
+
+static uint8_t ProcessPracticalAdaptiveFourierCommand(char *line)
+{
+    char subcommand[32];
+
+    if (sscanf(line, "af %31s", subcommand) >= 1)
+    {
+        char *cursor = line + 3U;
+        while (*cursor == ' ')
+        {
+            cursor++;
+        }
+        if (strcmp(subcommand, "status") == 0)
+        {
+            PrintPracticalAdaptiveFourierStatus();
+            return 1U;
+        }
+        if (strcmp(subcommand, "config") == 0)
+        {
+            PrintPracticalAdaptiveFourierConfig();
+            return 1U;
+        }
+        if (strcmp(subcommand, "diag") == 0)
+        {
+            PrintPracticalAdaptiveFourierDiagnostics();
+            return 1U;
+        }
+        if (strcmp(subcommand, "lp3") == 0)
+        {
+            practical_af_config_t config = g_practicalAdaptiveFourier.config;
+            config.mode = 3;
+            UartPrint(practical_af_set_config(&g_practicalAdaptiveFourier, &config) == 0 ?
+                      "af lp3 accepted\r\n" : "af lp3 rejected: controller active or invalid configuration\r\n");
+            return 1U;
+        }
+        if (strcmp(subcommand, "lp5") == 0)
+        {
+            practical_af_config_t config = g_practicalAdaptiveFourier.config;
+            config.mode = 5;
+            UartPrint(practical_af_set_config(&g_practicalAdaptiveFourier, &config) == 0 ?
+                      "af lp5 accepted\r\n" : "af lp5 rejected: controller active or invalid configuration\r\n");
+            return 1U;
+        }
+        if (strcmp(subcommand, "target") == 0)
+        {
+            char *end;
+            float value = strtof(cursor, &end);
+            while (*end == ' ')
+            {
+                end++;
+            }
+            practical_af_config_t config = g_practicalAdaptiveFourier.config;
+            config.target_deg = value;
+            if (*end == '\0' && isfinite(value) && value > 0.0f && value <= 90.0f &&
+                practical_af_set_config(&g_practicalAdaptiveFourier, &config) == 0)
+            {
+                UartPrint("af target accepted\r\n");
+            }
+            else
+            {
+                UartPrint("af target rejected: use a finite value from 0 to 90 degrees\r\n");
+            }
+            return 1U;
+        }
+        if (strcmp(subcommand, "stroke") == 0)
+        {
+            char *end;
+            float value = strtof(cursor, &end);
+            while (*end == ' ')
+            {
+                end++;
+            }
+            practical_af_config_t config = g_practicalAdaptiveFourier.config;
+            config.stroke_mm = value;
+            if (*end == '\0' && isfinite(value) && value > 0.0f && value <= 30.0f &&
+                practical_af_set_config(&g_practicalAdaptiveFourier, &config) == 0)
+            {
+                UartPrint("af stroke accepted\r\n");
+            }
+            else
+            {
+                UartPrint("af stroke rejected: use a finite value from 0 to 30 mm\r\n");
+            }
+            return 1U;
+        }
+        if (strcmp(subcommand, "duration") == 0)
+        {
+            unsigned long value;
+            char extra;
+            practical_af_config_t config = g_practicalAdaptiveFourier.config;
+            if (sscanf(cursor, "%lu %c", &value, &extra) == 1 &&
+                (value == 15U || value == 30U || value == 60U))
+            {
+                config.duration_ms = (uint32_t)value * 1000U;
+                if (practical_af_set_config(&g_practicalAdaptiveFourier, &config) == 0)
+                {
+                    UartPrint("af duration accepted\r\n");
+                }
+                else
+                {
+                    UartPrint("af duration rejected: controller active\r\n");
+                }
+            }
+            else
+            {
+                UartPrint("usage: af duration 15|30|60\r\n");
+            }
+            return 1U;
+        }
+        if (strcmp(subcommand, "shadow") == 0)
+        {
+            unsigned long value;
+            char extra;
+            if (sscanf(cursor, "%lu %c", &value, &extra) == 1 && value <= 1U)
+            {
+                practical_af_set_shadow_mode(&g_practicalAdaptiveFourier, value != 0U);
+                UartPrint(value != 0U ? "af shadow enabled: actuator remains inhibited\r\n"
+                                      : "af shadow disabled: motion inhibited\r\n");
+            }
+            else
+            {
+                UartPrint("usage: af shadow 0|1\r\n");
+            }
+            return 1U;
+        }
+        if (strcmp(subcommand, "motion") == 0)
+        {
+            UartPrint("af motion rejected: physical motion authorization is not implemented in this shadow integration\r\n");
+            return 1U;
+        }
+        if (strcmp(subcommand, "start") == 0)
+        {
+            g_practicalAfLastUpdateMs = HAL_GetTick();
+            g_practicalAfStartedAtMs = HAL_GetTick();
+            int rc = practical_af_start(&g_practicalAdaptiveFourier, g_practicalAfStartedAtMs);
+            UartPrint(rc == 0 ? "af start accepted: shadow calculation only\r\n"
+                              : "af start rejected: LUT unavailable or shadow disabled\r\n");
+            return 1U;
+        }
+        if (strcmp(subcommand, "arm") == 0)
+        {
+            UartPrint(practical_af_arm_shadow(&g_practicalAdaptiveFourier) == 0 ?
+                      "af arm accepted: shadow armed, actuator remains inhibited\r\n" :
+                      "af arm rejected: controller is not ready\r\n");
+            return 1U;
+        }
+        if (strcmp(subcommand, "stop") == 0)
+        {
+            practical_af_stop(&g_practicalAdaptiveFourier);
+            UartPrint("af stopped: normal shadow termination\r\n");
+            return 1U;
+        }
+        if (strcmp(subcommand, "rearm") == 0)
+        {
+            practical_af_rearm(&g_practicalAdaptiveFourier);
+            UartPrint("af rearmed: idle, explicit start required\r\n");
+            return 1U;
+        }
+    }
+    UartPrint("usage: af status|config|diag|lp3|lp5|target <deg>|stroke <mm>|duration 15|30|60|shadow 0|1|start|arm|stop|rearm\r\n");
+    return 1U;
+}
+
 static void PrintLiveTelemetry(void)
 {
     char msg[160];
@@ -5641,6 +5986,13 @@ static void ProcessLine(char *line)
         }
     }
 
+    if (strncmp(line, "af", 2U) == 0 &&
+        (line[2] == '\0' || line[2] == ' ' || line[2] == '\t'))
+    {
+        ProcessPracticalAdaptiveFourierCommand(line);
+        return;
+    }
+
     if (g_manualMotionDirection != 0U && strcmp(line, "stop") != 0 &&
         strcmp(line, "help") != 0 && strncmp(line, "help ", 5) != 0 &&
         strcmp(line, "status") != 0 &&
@@ -5797,6 +6149,14 @@ static void ProcessLine(char *line)
 
     if (strcmp(line, "stop") == 0)
     {
+        if (g_practicalAdaptiveFourier.lifecycle == PRACTICAL_AF_WAITING_FOR_MOTION ||
+            g_practicalAdaptiveFourier.lifecycle == PRACTICAL_AF_ACQUIRING_PLL ||
+            g_practicalAdaptiveFourier.lifecycle == PRACTICAL_AF_READY ||
+            g_practicalAdaptiveFourier.lifecycle == PRACTICAL_AF_ARMED_SHADOW)
+        {
+            practical_af_stop(&g_practicalAdaptiveFourier);
+            UartPrint("practical adaptive Fourier shadow stopped\r\n");
+        }
         uint8_t hadExperimentMotion = ExperimentControllerIsActive();
 
         StopAutoResonanceV2();
