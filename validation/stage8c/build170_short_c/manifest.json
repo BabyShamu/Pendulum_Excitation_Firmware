@@ -1,0 +1,170 @@
+{
+  "build_identity": "468471a3e04aa673",
+  "samples": 3000,
+  "previous_manifest_sha256": "2008f2c54f095fb6456c107366fd201c050c4018f8a28de7bb1320a1eaf0b7ec",
+  "builder_sha256": "d9d4149902b93772f6758d10bd0d41ddfe6a3cbe2194b17d988fe67159e78a5a",
+  "commands": [
+    [
+      "C:\\Users\\Lior\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe",
+      "-std=gnu11",
+      "-Os",
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "-fno-fast-math",
+      "-ffp-contract=off",
+      "-ffunction-sections",
+      "-fdata-sections",
+      "-fstack-usage",
+      "-mcpu=cortex-m4",
+      "-mthumb",
+      "-mfpu=fpv4-sp-d16",
+      "-mfloat-abi=softfp",
+      "-DSTM32G474xx",
+      "-DPLL_SINGLE_PRECISION=1",
+      "-DOFFLINE_HIGH_PRECISION=0",
+      "-DBENCH_ID=\"mixed_softfp\"",
+      "-DBENCH_BUILD_ID=\"468471a3e04aa673\"",
+      "-IC:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8b_v2",
+      "-IC:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_fault_review\\mixed_softfp\\generated",
+      "-IC:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\lib\\adaptive_pll\\src",
+      "-IC:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\lib\\fourier_scheduler\\src",
+      "-IC:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\lib\\actuator_compensation\\src",
+      "-IC:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\lib\\excitation_scaling\\src",
+      "-IC:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\lib\\fourier_command\\src",
+      "-IC:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\lib\\predictive_governor\\src",
+      "-IC:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\lib\\amplitude_regulator\\src",
+      "-IC:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\lib\\low_amplitude_protection\\src",
+      "-IC:\\Users\\Lior\\.platformio\\packages\\framework-stm32cubeg4\\Drivers\\CMSIS\\Device\\ST\\STM32G4xx\\Include",
+      "-IC:\\Users\\Lior\\.platformio\\packages\\framework-stm32cubeg4\\Drivers\\CMSIS\\Include",
+      "-IC:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\diagnostics\\adaptive_fourier_benchmark\\v170",
+      "-c",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_short_c\\benchmark_short.c",
+      "-o",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_short_c\\benchmark.o"
+    ],
+    [
+      "C:\\Users\\Lior\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe",
+      "-mcpu=cortex-m4",
+      "-mthumb",
+      "-mfpu=fpv4-sp-d16",
+      "-mfloat-abi=softfp",
+      "-Os",
+      "--specs=nano.specs",
+      "--specs=nosys.specs",
+      "-TC:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_verified\\benchmark.ld",
+      "-Wl,--gc-sections",
+      "-Wl,-Map,C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_short_c\\benchmark.map",
+      "-Wl,--print-memory-usage",
+      "-Wl,--wrap=adaptive_pll_step",
+      "-Wl,--wrap=fourier_scheduler_evaluate",
+      "-Wl,--wrap=actuator_compensation_evaluate",
+      "-Wl,--wrap=excitation_scaling_evaluate",
+      "-Wl,--wrap=amplitude_regulator_step",
+      "-Wl,--wrap=fourier_command_evaluate",
+      "-Wl,--wrap=predictive_governor_step",
+      "-Wl,--wrap=low_amplitude_step",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_short_c\\benchmark.o",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_fault_review\\mixed_softfp\\fault.o",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_fault_review\\mixed_softfp\\offline_pipeline.o",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_fault_review\\mixed_softfp\\system_stm32g4xx.o",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_fault_review\\mixed_softfp\\adaptive_pll.o",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_fault_review\\mixed_softfp\\fourier_scheduler.o",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_fault_review\\mixed_softfp\\actuator_compensation.o",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_fault_review\\mixed_softfp\\excitation_scaling.o",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_fault_review\\mixed_softfp\\fourier_command.o",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_fault_review\\mixed_softfp\\predictive_governor.o",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_fault_review\\mixed_softfp\\amplitude_regulator.o",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_fault_review\\mixed_softfp\\low_amplitude_protection.o",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_fault_review\\mixed_softfp\\startup_stm32g474xx.o",
+      "-o",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_short_c\\benchmark.elf",
+      "-lm"
+    ],
+    [
+      "C:\\Users\\Lior\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-objcopy.exe",
+      "-O",
+      "binary",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_short_c\\benchmark.elf",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_short_c\\benchmark.bin"
+    ],
+    [
+      "C:\\Users\\Lior\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-size.exe",
+      "-A",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_short_c\\benchmark.elf"
+    ],
+    [
+      "C:\\Users\\Lior\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-nm.exe",
+      "-S",
+      "--size-sort",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_short_c\\benchmark.elf"
+    ],
+    [
+      "C:\\Users\\Lior\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-nm.exe",
+      "-u",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_short_c\\benchmark.elf"
+    ],
+    [
+      "C:\\Users\\Lior\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-objdump.exe",
+      "-d",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_short_c\\benchmark.elf"
+    ],
+    [
+      "C:\\Users\\Lior\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-readelf.exe",
+      "-A",
+      "-l",
+      "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\validation\\stage8c\\build170_short_c\\benchmark.elf"
+    ]
+  ],
+  "artifacts": {
+    "benchmark.bin": {
+      "bytes": 50588,
+      "sha256": "e8f1676455c1e2884735a09d85ca8fd6c3d3ec6ae78ef5a8b8e8e1df073d1470"
+    },
+    "benchmark.elf": {
+      "bytes": 87176,
+      "sha256": "a88760e024ac15343dbe6493d44b61827061f366d95466c8c537b3e4a3e09619"
+    },
+    "benchmark.map": {
+      "bytes": 218014,
+      "sha256": "73ea2e482e51d8433c47822423d1457928171a30cf4f6a8009ae4d92f8ab5c11"
+    },
+    "benchmark.o": {
+      "bytes": 10424,
+      "sha256": "3249e4955d8d1f7cf7ea9694a54e94c46668aa999a42133b52889f8fa1319050"
+    },
+    "benchmark.su": {
+      "bytes": 2805,
+      "sha256": "cf87389281055ebb176db848d503e6dc3b6e84ff15ef59b213f609ec7e66fe2a"
+    },
+    "benchmark_short.c": {
+      "bytes": 14677,
+      "sha256": "377709df7f2759e3e3e25bdbd37b4fa17fa15f9c808e42d39e658445715f92e6"
+    },
+    "build.log": {
+      "bytes": 513617,
+      "sha256": "546bb10d793a6389c8ee7f91b473e34acf4ddec05cb00f34f58d3eae31c2e6b2"
+    },
+    "disassembly.txt": {
+      "bytes": 491240,
+      "sha256": "aadb54354cc719f9312f55387f1df715023aa38c24d6c2190bc731787dac12a2"
+    },
+    "elf_attributes.txt": {
+      "bytes": 1141,
+      "sha256": "a88cc3c0e0c47335e72226590c8f2bca6c880138e20afd16f060f80053e3688f"
+    },
+    "size.txt": {
+      "bytes": 1076,
+      "sha256": "27b4a69f084dd1f1c790d90ea41ceda0cce93eff6cd220f7fe25ec916f56692d"
+    },
+    "symbols.txt": {
+      "bytes": 10108,
+      "sha256": "49f93e4d343ea59c3245d16df7b2048c89a8203478c5a3f13375ec82772efb10"
+    },
+    "undefined.txt": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "note": "Disconnected build; target execution not performed."
+}

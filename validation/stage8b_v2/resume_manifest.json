@@ -1,0 +1,323 @@
+{
+  "status": "incomplete disconnected Stage 8B checkpoint",
+  "created_utc": "2026-12-24T06:13:08.046557+00:00",
+  "repositories": {
+    "firmware": {
+      "branch": "master",
+      "commit": "4410439217ed06fbeacb317b12dc42686c7f1046",
+      "status_porcelain": "M diagnostics/as5600_passive/README.md\n M diagnostics/as5600_passive/host/build_provenance.py\n M diagnostics/as5600_passive/host/capture_serial.py\n M diagnostics/as5600_passive/host/decode_capture.py\n M diagnostics/as5600_passive/host/provenance.py\n M diagnostics/as5600_passive/host/test_decode_capture.py\n?? captures/\n?? diagnostics/adaptive_pll_passive/\n?? lib/actuator_compensation/\n?? lib/adaptive_pll/\n?? lib/amplitude_regulator/\n?? lib/excitation_scaling/\n?? lib/fourier_command/\n?? lib/fourier_scheduler/\n?? lib/low_amplitude_protection/\n?? lib/predictive_governor/\n?? validation/actuator_compensation/\n?? validation/adaptive_pll/STAGE1_COMPLETION.md\n?? validation/adaptive_pll/stage1e1/\n?? validation/adaptive_pll/stage1e2/\n?? validation/amplitude_regulator/\n?? validation/excitation_scaling/\n?? validation/fourier_command/\n?? validation/fourier_scheduler/\n?? validation/predictive_governor/\n?? validation/stage8a/\n?? validation/stage8b/\n?? validation/stage8b_v2/"
+    },
+    "thesis": {
+      "branch": "main",
+      "commit": "b32a203cc031e2f2f481b6fc8347ed69e662921d",
+      "status_porcelain": "M 02_Workbench/PendulumWorkbench.exe\n M 03_MATLAB/Simulation/compareAutoResonanceExperiment.m\n M 03_MATLAB/Simulation/compareExperiment.m\n M 03_MATLAB/Simulation/compareFreeSwingExperiment.m\n M 03_MATLAB/Simulation/compareSinusoidalExperiment.m\n M 03_MATLAB/Simulation/experimentPlotSubtitle.m\n M 03_MATLAB/Simulation/runAutoResonance.m\n M 03_MATLAB/Simulation/runExperimentSimulation.m\n M 03_MATLAB/Simulation/runFreeSwing.m\n M 03_MATLAB/Simulation/runSinusoidalExcitation.m\n M 03_MATLAB/Simulation/saveExperimentComparisonArtifacts.m\n M 03_MATLAB/Validation/Validate_Pendulum_Model.m\n M 04_Simscape/Models/Pendulum_Release_Mechanism_Simscape_Model.slx\n M 04_Simscape/Models/Pendulum_Release_Mechanism_Simscape_Model_faultInfo.xml\n D 07_Experiments/2026-10-24_21-41-06_VS_A8mm_F1.85Hz/derived/angle_prediction.csv\n D 07_Experiments/2026-10-24_21-41-06_VS_A8mm_F1.85Hz/manifest.json\n D 07_Experiments/2026-10-24_21-41-06_VS_A8mm_F1.85Hz/simulation/comparison.mat\n D 07_Experiments/2026-10-24_21-41-06_VS_A8mm_F1.85Hz/simulation/comparison_angle_overlay.png\n D 07_Experiments/2026-10-24_21-41-06_VS_A8mm_F1.85Hz/simulation/comparison_error.fig\n D 07_Experiments/2026-10-24_21-41-06_VS_A8mm_F1.85Hz/simulation/comparison_error.png\n D 07_Experiments/2026-10-24_21-41-06_VS_A8mm_F1.85Hz/simulation/comparison_overview.fig\n D 07_Experiments/2026-10-24_21-41-06_VS_A8mm_F1.85Hz/simulation/comparison_overview.png\n D 07_Experiments/2026-10-24_21-41-06_VS_A8mm_F1.85Hz/simulation/comparison_pivot_overlay.png\n D 07_Experiments/2026-10-24_21-41-06_VS_A8mm_F1.85Hz/simulation/comparison_summary.json\n D 07_Experiments/2026-10-24_21-41-06_VS_A8mm_F1.85Hz/simulation/metadata.json\n D 07_Experiments/2026-10-24_21-41-06_VS_A8mm_F1.85Hz/simulation/pendulum_angle.png\n D 07_Experiments/2026-10-24_21-41-06_VS_A8mm_F1.85Hz/simulation/pivot_position.png\n D 07_Experiments/2026-10-24_21-41-06_VS_A8mm_F1.85Hz/simulation/simulation.csv\n D 07_Experiments/2026-10-24_21-41-06_VS_A8mm_F1.85Hz/simulation/simulation.mat\n D 07_Experiments/2026-10-24_21-41-06_VS_A8mm_F1.85Hz/simulation/simulation_overview.fig\n D 07_Experiments/2026-10-24_21-41-06_VS_A8mm_F1.85Hz/simulation_input.json\n D 07_Experiments/2026-10-24_21-41-06_VS_A8mm_F1.85Hz/telemetry.csv\n M 07_Experiments/2026-10-25_23-25-40_VS_A6mm_F1.79Hz/simulation/comparison.mat\n M 07_Experiments/2026-10-25_23-25-40_VS_A6mm_F1.79Hz/simulation/comparison_angle_overlay.png\n M 07_Experiments/2026-10-25_23-25-40_VS_A6mm_F1.79Hz/simulation/comparison_error.fig\n M 07_Experiments/2026-10-25_23-25-40_VS_A6mm_F1.79Hz/simulation/comparison_error.png\n M 07_Experiments/2026-10-25_23-25-40_VS_A6mm_F1.79Hz/simulation/comparison_overview.fig\n M 07_Experiments/2026-10-25_23-25-40_VS_A6mm_F1.79Hz/simulation/comparison_overview.png\n M 07_Experiments/2026-10-25_23-25-40_VS_A6mm_F1.79Hz/simulation/comparison_pivot_overlay.png\n M 07_Experiments/2026-10-25_23-25-40_VS_A6mm_F1.79Hz/simulation/comparison_summary.json\n M 07_Experiments/2026-10-25_23-25-40_VS_A6mm_F1.79Hz/simulation/metadata.json\n M 07_Experiments/2026-10-25_23-25-40_VS_A6mm_F1.79Hz/simulation/pendulum_angle.png\n M 07_Experiments/2026-10-25_23-25-40_VS_A6mm_F1.79Hz/simulation/pivot_position.png\n M 07_Experiments/2026-10-25_23-25-40_VS_A6mm_F1.79Hz/simulation/simulation.csv\n M 07_Experiments/2026-10-25_23-25-40_VS_A6mm_F1.79Hz/simulation/simulation.mat\n M 07_Experiments/2026-10-25_23-25-40_VS_A6mm_F1.79Hz/simulation/simulation_overview.fig\n M 07_Experiments/2026-10-25_23-27-19_VS_A6mm_F1.79Hz/simulation/comparison.mat\n M 07_Experiments/2026-10-25_23-27-19_VS_A6mm_F1.79Hz/simulation/comparison_angle_overlay.png\n M 07_Experiments/2026-10-25_23-27-19_VS_A6mm_F1.79Hz/simulation/comparison_error.fig\n M 07_Experiments/2026-10-25_23-27-19_VS_A6mm_F1.79Hz/simulation/comparison_error.png\n M 07_Experiments/2026-10-25_23-27-19_VS_A6mm_F1.79Hz/simulation/comparison_overview.fig\n M 07_Experiments/2026-10-25_23-27-19_VS_A6mm_F1.79Hz/simulation/comparison_overview.png\n M 07_Experiments/2026-10-25_23-27-19_VS_A6mm_F1.79Hz/simulation/comparison_pivot_overlay.png\n M 07_Experiments/2026-10-25_23-27-19_VS_A6mm_F1.79Hz/simulation/comparison_summary.json\n M 07_Experiments/2026-10-25_23-27-19_VS_A6mm_F1.79Hz/simulation/metadata.json\n M 07_Experiments/2026-10-25_23-27-19_VS_A6mm_F1.79Hz/simulation/pendulum_angle.png\n M 07_Experiments/2026-10-25_23-27-19_VS_A6mm_F1.79Hz/simulation/pivot_position.png\n M 07_Experiments/2026-10-25_23-27-19_VS_A6mm_F1.79Hz/simulation/simulation.csv\n M 07_Experiments/2026-10-25_23-27-19_VS_A6mm_F1.79Hz/simulation/simulation.mat\n M 07_Experiments/2026-10-25_23-27-19_VS_A6mm_F1.79Hz/simulation/simulation_overview.fig\n M 07_Experiments/2026-10-29_11-04-36_AR_A5mm_P-180deg/simulation/ar_comparison.fig\n M 07_Experiments/2026-10-29_11-04-36_AR_A5mm_P-180deg/simulation/ar_comparison.mat\n M 07_Experiments/2026-10-29_11-04-36_AR_A5mm_P-180deg/simulation/ar_comparison.png\n M 07_Experiments/2026-10-29_11-04-36_AR_A5mm_P-180deg/simulation/ar_comparison_samples.csv\n M 07_Experiments/2026-10-29_11-04-36_AR_A5mm_P-180deg/simulation/ar_comparison_summary.json\n M 07_Experiments/2026-10-29_11-04-36_AR_A5mm_P-180deg/simulation/comparison.mat\n M 07_Experiments/2026-10-29_11-04-36_AR_A5mm_P-180deg/simulation/comparison_angle_overlay.png\n M 07_Experiments/2026-10-29_11-04-36_AR_A5mm_P-180deg/simulation/comparison_error.fig\n M 07_Experiments/2026-10-29_11-04-36_AR_A5mm_P-180deg/simulation/comparison_error.png\n M 07_Experiments/2026-10-29_11-04-36_AR_A5mm_P-180deg/simulation/comparison_overview.fig\n M 07_Experiments/2026-10-29_11-04-36_AR_A5mm_P-180deg/simulation/comparison_overview.png\n M 07_Experiments/2026-10-29_11-04-36_AR_A5mm_P-180deg/simulation/comparison_pivot_overlay.png\n M 07_Experiments/2026-10-29_11-04-36_AR_A5mm_P-180deg/simulation/comparison_summary.json\n M 07_Experiments/2026-10-29_11-04-36_AR_A5mm_P-180deg/simulation/metadata.json\n M 07_Experiments/2026-10-29_11-04-36_AR_A5mm_P-180deg/simulation/pendulum_angle.png\n M 07_Experiments/2026-10-29_11-04-36_AR_A5mm_P-180deg/simulation/pivot_position.png\n M 07_Experiments/2026-10-29_11-04-36_AR_A5mm_P-180deg/simulation/simulation.csv\n M 07_Experiments/2026-10-29_11-04-36_AR_A5mm_P-180deg/simulation/simulation.mat\n M 07_Experiments/2026-10-29_11-04-36_AR_A5mm_P-180deg/simulation/simulation_overview.fig\n M 07_Experiments/2026-10-29_11-05-48_AR_A5mm_P22.5deg/simulation/ar_comparison.fig\n M 07_Experiments/2026-10-29_11-05-48_AR_A5mm_P22.5deg/simulation/ar_comparison.mat\n M 07_Experiments/2026-10-29_11-05-48_AR_A5mm_P22.5deg/simulation/ar_comparison.png\n M 07_Experiments/2026-10-29_11-05-48_AR_A5mm_P22.5deg/simulation/ar_comparison_samples.csv\n M 07_Experiments/2026-10-29_11-05-48_AR_A5mm_P22.5deg/simulation/ar_comparison_summary.json\n M 07_Experiments/2026-10-29_11-05-48_AR_A5mm_P22.5deg/simulation/comparison.mat\n M 07_Experiments/2026-10-29_11-05-48_AR_A5mm_P22.5deg/simulation/comparison_angle_overlay.png\n M 07_Experiments/2026-10-29_11-05-48_AR_A5mm_P22.5deg/simulation/comparison_error.fig\n M 07_Experiments/2026-10-29_11-05-48_AR_A5mm_P22.5deg/simulation/comparison_error.png\n M 07_Experiments/2026-10-29_11-05-48_AR_A5mm_P22.5deg/simulation/comparison_overview.fig\n M 07_Experiments/2026-10-29_11-05-48_AR_A5mm_P22.5deg/simulation/comparison_overview.png\n M 07_Experiments/2026-10-29_11-05-48_AR_A5mm_P22.5deg/simulation/comparison_pivot_overlay.png\n M 07_Experiments/2026-10-29_11-05-48_AR_A5mm_P22.5deg/simulation/comparison_summary.json\n M 07_Experiments/2026-10-29_11-05-48_AR_A5mm_P22.5deg/simulation/metadata.json\n M 07_Experiments/2026-10-29_11-05-48_AR_A5mm_P22.5deg/simulation/pendulum_angle.png\n M 07_Experiments/2026-10-29_11-05-48_AR_A5mm_P22.5deg/simulation/pivot_position.png\n M 07_Experiments/2026-10-29_11-05-48_AR_A5mm_P22.5deg/simulation/simulation.csv\n M 07_Experiments/2026-10-29_11-05-48_AR_A5mm_P22.5deg/simulation/simulation.mat\n M 07_Experiments/2026-10-29_11-05-48_AR_A5mm_P22.5deg/simulation/simulation_overview.fig\n M 07_Experiments/2026-10-29_12-26-41_VS_A5mm_F0.5Hz/simulation/comparison.mat\n M 07_Experiments/2026-10-29_12-26-41_VS_A5mm_F0.5Hz/simulation/comparison_angle_overlay.png\n M 07_Experiments/2026-10-29_12-26-41_VS_A5mm_F0.5Hz/simulation/comparison_error.fig\n M 07_Experiments/2026-10-29_12-26-41_VS_A5mm_F0.5Hz/simulation/comparison_error.png\n M 07_Experiments/2026-10-29_12-26-41_VS_A5mm_F0.5Hz/simulation/comparison_overview.fig\n M 07_Experiments/2026-10-29_12-26-41_VS_A5mm_F0.5Hz/simulation/comparison_overview.png\n M 07_Experiments/2026-10-29_12-26-41_VS_A5mm_F0.5Hz/simulation/comparison_pivot_overlay.png\n M 07_Experiments/2026-10-29_12-26-41_VS_A5mm_F0.5Hz/simulation/comparison_summary.json\n M 07_Experiments/2026-10-29_12-26-41_VS_A5mm_F0.5Hz/simulation/metadata.json\n M 07_Experiments/2026-10-29_12-26-41_VS_A5mm_F0.5Hz/simulation/pendulum_angle.png\n M 07_Experiments/2026-10-29_12-26-41_VS_A5mm_F0.5Hz/simulation/pivot_position.png\n M 07_Experiments/2026-10-29_12-26-41_VS_A5mm_F0.5Hz/simulation/simulation.csv\n M 07_Experiments/2026-10-29_12-26-41_VS_A5mm_F0.5Hz/simulation/simulation.mat\n M 07_Experiments/2026-10-29_12-26-41_VS_A5mm_F0.5Hz/simulation/simulation_overview.fig\n D 07_Experiments/2026-10-29_13-36-05_VS_A5mm_F1.8Hz/derived/angle_prediction.csv\n D 07_Experiments/2026-10-29_13-36-05_VS_A5mm_F1.8Hz/manifest.json\n D 07_Experiments/2026-10-29_13-36-05_VS_A5mm_F1.8Hz/simulation_input.json\n D 07_Experiments/2026-10-29_13-36-05_VS_A5mm_F1.8Hz/telemetry.csv\n D 07_Experiments/2026-10-29_13-36-24_FS/manifest.json\n D 07_Experiments/2026-10-29_13-36-24_FS/simulation_input.json\n D 07_Experiments/2026-10-29_13-36-24_FS/telemetry.csv\n D 07_Experiments/2026-10-29_13-36-48_Recording/manifest.json\n D 07_Experiments/2026-10-29_13-36-48_Recording/simulation_input.json\n D 07_Experiments/2026-10-29_13-36-48_Recording/telemetry.csv\n D 07_Experiments/2026-10-29_13-36-51_Recording/manifest.json\n D 07_Experiments/2026-10-29_13-36-51_Recording/simulation_input.json\n D 07_Experiments/2026-10-29_13-36-51_Recording/telemetry.csv\n D 07_Experiments/2026-10-29_13-36-53_Recording/manifest.json\n D 07_Experiments/2026-10-29_13-36-53_Recording/simulation_input.json\n D 07_Experiments/2026-10-29_13-36-53_Recording/telemetry.csv\n D 07_Experiments/2026-10-29_13-36-57_Recording/manifest.json\n D 07_Experiments/2026-10-29_13-36-57_Recording/simulation_input.json\n D 07_Experiments/2026-10-29_13-36-57_Recording/telemetry.csv\n M 07_Experiments/2026-10-29_13-49-29_AR_A7.5mm_P22.5deg/simulation/ar_comparison.fig\n M 07_Experiments/2026-10-29_13-49-29_AR_A7.5mm_P22.5deg/simulation/ar_comparison.mat\n M 07_Experiments/2026-10-29_13-49-29_AR_A7.5mm_P22.5deg/simulation/ar_comparison.png\n M 07_Experiments/2026-10-29_13-49-29_AR_A7.5mm_P22.5deg/simulation/ar_comparison_samples.csv\n M 07_Experiments/2026-10-29_13-49-29_AR_A7.5mm_P22.5deg/simulation/ar_comparison_summary.json\n M 07_Experiments/2026-10-29_13-49-29_AR_A7.5mm_P22.5deg/simulation/comparison.mat\n M 07_Experiments/2026-10-29_13-49-29_AR_A7.5mm_P22.5deg/simulation/comparison_angle_overlay.png\n M 07_Experiments/2026-10-29_13-49-29_AR_A7.5mm_P22.5deg/simulation/comparison_error.fig\n M 07_Experiments/2026-10-29_13-49-29_AR_A7.5mm_P22.5deg/simulation/comparison_error.png\n M 07_Experiments/2026-10-29_13-49-29_AR_A7.5mm_P22.5deg/simulation/comparison_overview.fig\n M 07_Experiments/2026-10-29_13-49-29_AR_A7.5mm_P22.5deg/simulation/comparison_overview.png\n M 07_Experiments/2026-10-29_13-49-29_AR_A7.5mm_P22.5deg/simulation/comparison_pivot_overlay.png\n M 07_Experiments/2026-10-29_13-49-29_AR_A7.5mm_P22.5deg/simulation/comparison_summary.json\n M 07_Experiments/2026-10-29_13-49-29_AR_A7.5mm_P22.5deg/simulation/metadata.json\n M 07_Experiments/2026-10-29_13-49-29_AR_A7.5mm_P22.5deg/simulation/pendulum_angle.png\n M 07_Experiments/2026-10-29_13-49-29_AR_A7.5mm_P22.5deg/simulation/pivot_position.png\n M 07_Experiments/2026-10-29_13-49-29_AR_A7.5mm_P22.5deg/simulation/simulation.csv\n M 07_Experiments/2026-10-29_13-49-29_AR_A7.5mm_P22.5deg/simulation/simulation.mat\n M 07_Experiments/2026-10-29_13-49-29_AR_A7.5mm_P22.5deg/simulation/simulation_overview.fig\n D 07_Experiments/2026-10-29_14-02-38_VS_A5mm_F1.8Hz/derived/angle_prediction.csv\n D 07_Experiments/2026-10-29_14-02-38_VS_A5mm_F1.8Hz/manifest.json\n D 07_Experiments/2026-10-29_14-02-38_VS_A5mm_F1.8Hz/simulation_input.json\n D 07_Experiments/2026-10-29_14-02-38_VS_A5mm_F1.8Hz/telemetry.csv\n D 07_Experiments/2026-10-29_14-04-11_FS/manifest.json\n D 07_Experiments/2026-10-29_14-04-11_FS/simulation_input.json\n D 07_Experiments/2026-10-29_14-04-11_FS/telemetry.csv\n D 07_Experiments/2026-10-29_16-30-02_AR_A7.5mm_P22.5deg/manifest.json\n D 07_Experiments/2026-10-29_16-30-02_AR_A7.5mm_P22.5deg/simulation_input.json\n D 07_Experiments/2026-10-29_16-30-02_AR_A7.5mm_P22.5deg/telemetry.csv\n D 07_Experiments/2026-10-29_16-32-50_AR_A7.5mm_P0deg/manifest.json\n D 07_Experiments/2026-10-29_16-32-50_AR_A7.5mm_P0deg/simulation_input.json\n D 07_Experiments/2026-10-29_16-32-50_AR_A7.5mm_P0deg/telemetry.csv\n M 07_Experiments/2026-11-02_10-53-12_VS_A5mm_F1.8Hz/simulation/comparison.mat\n M 07_Experiments/2026-11-02_10-53-12_VS_A5mm_F1.8Hz/simulation/comparison_angle_overlay.png\n M 07_Experiments/2026-11-02_10-53-12_VS_A5mm_F1.8Hz/simulation/comparison_error.fig\n M 07_Experiments/2026-11-02_10-53-12_VS_A5mm_F1.8Hz/simulation/comparison_error.png\n M 07_Experiments/2026-11-02_10-53-12_VS_A5mm_F1.8Hz/simulation/comparison_overview.fig\n M 07_Experiments/2026-11-02_10-53-12_VS_A5mm_F1.8Hz/simulation/comparison_overview.png\n M 07_Experiments/2026-11-02_10-53-12_VS_A5mm_F1.8Hz/simulation/comparison_pivot_overlay.png\n M 07_Experiments/2026-11-02_10-53-12_VS_A5mm_F1.8Hz/simulation/comparison_summary.json\n M 07_Experiments/2026-11-02_10-53-12_VS_A5mm_F1.8Hz/simulation/metadata.json\n M 07_Experiments/2026-11-02_10-53-12_VS_A5mm_F1.8Hz/simulation/pendulum_angle.png\n M 07_Experiments/2026-11-02_10-53-12_VS_A5mm_F1.8Hz/simulation/pivot_position.png\n M 07_Experiments/2026-11-02_10-53-12_VS_A5mm_F1.8Hz/simulation/simulation.csv\n M 07_Experiments/2026-11-02_10-53-12_VS_A5mm_F1.8Hz/simulation/simulation.mat\n M 07_Experiments/2026-11-02_10-53-12_VS_A5mm_F1.8Hz/simulation/simulation_overview.fig\n M 07_Experiments/Pendulum_Experiments.xlsx\n M 08_Presentations/2026-11-04_Mini_Seminar/Pendulum_Thesis_Mini_Seminar_Modern_Contrast.pptx\n D 08_Presentations/2026-11-04_Mini_Seminar/PowerPoint_Native_Pendulum_Mini_Seminar.pptx\n D ControllerOptimization_20261101_234831/EnergyComparison_20261102_080309/CM1_FM1_sim.mat\n D ControllerOptimization_20261101_234831/EnergyComparison_20261102_080309/CM1_FM1_trace.csv\n D ControllerOptimization_20261101_234831/EnergyComparison_20261102_080309/CM2_FM1_sim.mat\n D ControllerOptimization_20261101_234831/EnergyComparison_20261102_080309/CM2_FM1_trace.csv\n D ControllerOptimization_20261101_234831/EnergyComparison_20261102_080309/CM3_FM1_sim.mat\n D ControllerOptimization_20261101_234831/EnergyComparison_20261102_080309/CM3_FM1_trace.csv\n D ControllerOptimization_20261101_234831/EnergyComparison_20261102_080309/CM3_FM2_sim.mat\n D ControllerOptimization_20261101_234831/EnergyComparison_20261102_080309/CM3_FM2_trace.csv\n D ControllerOptimization_20261101_234831/EnergyComparison_20261102_080309/CM3_FM3_sim.mat\n D ControllerOptimization_20261101_234831/EnergyComparison_20261102_080309/CM3_FM3_trace.csv\n D ControllerOptimization_20261101_234831/EnergyComparison_20261102_080309/CM4_FM1_sim.mat\n D ControllerOptimization_20261101_234831/EnergyComparison_20261102_080309/CM4_FM1_trace.csv\n D ControllerOptimization_20261101_234831/EnergyComparison_20261102_080309/CM4_FM2_sim.mat\n D ControllerOptimization_20261101_234831/EnergyComparison_20261102_080309/CM4_FM2_trace.csv\n D ControllerOptimization_20261101_234831/EnergyComparison_20261102_080309/CM4_FM3_sim.mat\n D ControllerOptimization_20261101_234831/EnergyComparison_20261102_080309/CM4_FM3_trace.csv\n D ControllerOptimization_20261101_234831/EnergyComparison_20261102_080309/energy_summary.csv\n D ControllerOptimization_20261101_234831/EnergyComparison_20261102_080309/energy_vs_time_first3s.png\n D ControllerOptimization_20261101_234831/EnergyComparison_20261102_080309/net_energy_growth_rate.png\n D ControllerOptimization_20261101_234831/EnergyComparison_20261102_080309/selected_sweep_configs.csv\n D ControllerOptimization_20261101_234831/best_observed_configurations.csv\n D ControllerOptimization_20261101_234831/best_peak_angles.png\n D ControllerOptimization_20261101_234831/best_time_to_60.png\n D ControllerOptimization_20261101_234831/closed_CommandRMS.png\n D ControllerOptimization_20261101_234831/closed_PeakAngle_deg.png\n D ControllerOptimization_20261101_234831/closed_PotentialGain_mgL.png\n D ControllerOptimization_20261101_234831/closed_TimeTo60_s.png\n D ControllerOptimization_20261101_234831/energy_pumping_speed_by_amplitude.png\n D ControllerOptimization_20261101_234831/open_CommandRMS.png\n D ControllerOptimization_20261101_234831/open_PeakAngle_deg.png\n D ControllerOptimization_20261101_234831/open_PotentialGain_mgL.png\n D ControllerOptimization_20261101_234831/open_TimeTo60_s.png\n D ControllerOptimization_20261101_234831/progress.mat\n D ControllerOptimization_20261101_234831/results.csv\n D ControllerOptimization_20261101_234831/results_with_energy_proxy.csv\n D ModeVerification_20261101_232719/run_01_CM1_FM1.mat\n D ModeVerification_20261101_232719/run_02_CM2_FM1.mat\n D ModeVerification_20261101_232719/run_03_CM3_FM1.mat\n D ModeVerification_20261101_232719/run_04_CM3_FM2.mat\n D ModeVerification_20261101_232719/run_05_CM3_FM3.mat\n D ModeVerification_20261101_232719/run_06_CM4_FM1.mat\n D ModeVerification_20261101_232719/run_07_CM4_FM2.mat\n D ModeVerification_20261101_232719/run_08_CM4_FM3.mat\n D ModeVerification_20261101_232719/verification_progress.mat\n D ModeVerification_20261101_232719/verification_summary.csv\n D ModeVerification_20261101_233113/run_01_CM1_FM1_ERROR.txt\n D ModeVerification_20261101_233113/run_02_CM2_FM1_ERROR.txt\n D ModeVerification_20261101_233113/run_03_CM3_FM1_ERROR.txt\n D ModeVerification_20261101_233113/run_04_CM3_FM2_ERROR.txt\n D ModeVerification_20261101_233113/run_05_CM3_FM3_ERROR.txt\n D ModeVerification_20261101_233113/run_06_CM4_FM1_ERROR.txt\n D ModeVerification_20261101_233113/run_07_CM4_FM2_ERROR.txt\n D ModeVerification_20261101_233113/run_08_CM4_FM3_ERROR.txt\n D ModeVerification_20261101_233113/verification_progress.mat\n D ModeVerification_20261101_233113/verification_summary.csv\n D ModeVerification_20261101_233259/run_01_CM1_FM1_ERROR.txt\n D ModeVerification_20261101_233259/run_02_CM2_FM1_ERROR.txt\n D ModeVerification_20261101_233259/run_03_CM3_FM1_ERROR.txt\n D ModeVerification_20261101_233259/run_04_CM3_FM2_ERROR.txt\n D ModeVerification_20261101_233259/run_05_CM3_FM3_ERROR.txt\n D ModeVerification_20261101_233259/run_06_CM4_FM1_ERROR.txt\n D ModeVerification_20261101_233259/run_07_CM4_FM2_ERROR.txt\n D ModeVerification_20261101_233259/run_08_CM4_FM3_ERROR.txt\n D ModeVerification_20261101_233259/verification_progress.mat\n D ModeVerification_20261101_233259/verification_summary.csv\n D ModeVerification_20261101_233404/behavior_summary.csv\n D ModeVerification_20261101_233404/motor_mode_comparison.png\n D ModeVerification_20261101_233404/pendulum_mode_comparison.png\n D ModeVerification_20261101_233404/run_01_CM1_FM1.mat\n D ModeVerification_20261101_233404/run_02_CM2_FM1.mat\n D ModeVerification_20261101_233404/run_03_CM3_FM1.mat\n D ModeVerification_20261101_233404/run_04_CM3_FM2.mat\n D ModeVerification_20261101_233404/run_05_CM3_FM3.mat\n D ModeVerification_20261101_233404/run_06_CM4_FM1.mat\n D ModeVerification_20261101_233404/run_07_CM4_FM2.mat\n D ModeVerification_20261101_233404/run_08_CM4_FM3.mat\n D ModeVerification_20261101_233404/verification_progress.mat\n D ModeVerification_20261101_233404/verification_summary.csv\n D SineFourierF1Equivalence_20261102_081516/CM1_FM1.mat\n D SineFourierF1Equivalence_20261102_081516/CM3_FM1.mat\n D SineFourierF1Equivalence_20261102_081516/comparison_summary.csv\n D SineFourierF1Equivalence_20261102_081516/comparison_traces.csv\n D SineFourierF1Equivalence_20261102_081516/equivalence_comparison.png\n D SineFourierF1Equivalence_20261102_082015/CM1_FM1.mat\n D SineFourierF1Equivalence_20261102_082015/CM3_FM1.mat\n D SineFourierF1Equivalence_20261102_082015/comparison_summary.csv\n D SineFourierF1Equivalence_20261102_082015/comparison_traces.csv\n D SineFourierF1Equivalence_20261102_082015/equivalence_comparison.png\n D dictionary_backups/Pendulum_Parameters_20261023.sldd\n D dictionary_backups/Pendulum_Parameters_20261024.sldd\n D dictionary_backups/Pendulum_Parameters_current.sldd\n?? 03_MATLAB/Simulation/Pendulum_AR1_20deg_5mm/\n?? 03_MATLAB/Simulation/Pendulum_AR1_20deg_5mm_30s/\n?? 03_MATLAB/Simulation/Pendulum_AR1_AR2_AR3_30s.m\n?? 03_MATLAB/Simulation/Pendulum_AR1_Combined_Video.m\n?? 03_MATLAB/Simulation/Pendulum_AR2_20deg_5mm_30s/\n?? 03_MATLAB/Simulation/Pendulum_AR3_20deg_5mm_30s/\n?? 03_MATLAB/Simulation/Pendulum_Phase_Annotated_Video.m\n?? 03_MATLAB/Simulation/Pendulum_Phase_Video_Output/\n?? 03_MATLAB/Simulation/Render_AR1_From_Existing_Videos.m\n?? 03_MATLAB/Simulation/Render_AR2_From_Existing_Videos.m\n?? 03_MATLAB/Simulation/Render_AR3_Final.m\n?? 03_MATLAB/Simulation/Results/ThesisValidationFigures/\n?? 03_MATLAB/Simulation/Step1_Run_AR2.m\n?? 03_MATLAB/Simulation/Step1_Run_AR3.m\n?? 03_MATLAB/Simulation/Step2_Export_AR3_Cinematic.m\n?? 03_MATLAB/Simulation/Step3_Export_AR3_Front.m\n?? 03_MATLAB/Simulation/controllerMapping.m\n?? 03_MATLAB/Simulation/makeThesisValidationFigures.m\n?? 03_MATLAB/Simulation/regenerateComparisonFigures.m\n?? 03_MATLAB/Simulation/smokeTestWorkbenchControllerIntegration.m\n?? 03_MATLAB/Simulation/testControllerMapping.m\n?? 03_MATLAB/Simulation/workbenchComparisonAlignment.m\n?? 03_MATLAB/Validation/CM1_vs_CM3_F1_Comparison.fig\n?? 03_MATLAB/Validation/CM1_vs_CM3_F1_Comparison.mat\n?? 03_MATLAB/Validation/ControllerOptimization_20261101_234831/\n?? 03_MATLAB/Validation/ModeVerification_20261101_232719/\n?? 03_MATLAB/Validation/ModeVerification_20261101_233113/\n?? 03_MATLAB/Validation/ModeVerification_20261101_233259/\n?? 03_MATLAB/Validation/ModeVerification_20261101_233404/\n?? 03_MATLAB/Validation/Results/AdaptivePLLClosedLoop_20261211_104320_201/\n?? 03_MATLAB/Validation/Results/CleanPLLBaseline_20261223_081105_765/\n?? 03_MATLAB/Validation/Results/CleanPLLBaseline_20261223_082832_377/\n?? 03_MATLAB/Validation/Results/CleanPLLBaseline_20261223_083839_653/\n?? 03_MATLAB/Validation/Results/CleanPLLBaseline_20261223_085729_912/\n?? 03_MATLAB/Validation/Results/CleanPLLBaseline_20261223_100413_780/\n?? 03_MATLAB/Validation/Results/CleanPLLBaseline_20261223_101235_461/\n?? 03_MATLAB/Validation/Results/CleanPLLBaseline_20261223_105020_010/\n?? 03_MATLAB/Validation/Results/ClosedLoopFourierSimscape_20261212_151052_494/\n?? 03_MATLAB/Validation/Results/ClosedLoopFourierSimscape_20261212_153109_682/\n?? 03_MATLAB/Validation/Results/FreePendulum_20261203_215447_755/\n?? 03_MATLAB/Validation/Results/IdealFourier_20261204_161404_131/\n?? 03_MATLAB/Validation/Results/IdealFourier_20261204_161802_490/\n?? 03_MATLAB/Validation/Results/MatchedPracticalSimscape_20261210_202458_109/\n?? 03_MATLAB/Validation/Results/OptimalAR_20261205_145956_958/\n?? 03_MATLAB/Validation/Results/PLLIsolation_20261214_202037_686/\n?? 03_MATLAB/Validation/Results/PLLIsolation_20261214_202910_144/\n?? 03_MATLAB/Validation/Results/PLLIsolation_20261214_203923_149/\n?? 03_MATLAB/Validation/Results/PerformanceValidation_20261214_185603_116/\n?? 03_MATLAB/Validation/Results/Run_20261203_182425_047/\n?? 03_MATLAB/Validation/Results/Run_20261203_184101_313/\n?? 03_MATLAB/Validation/Results/Run_20261203_184644_292/\n?? 03_MATLAB/Validation/Run_Pendulum_Simulation.m\n?? 03_MATLAB/Validation/SineFourierF1Equivalence_20261102_081516/\n?? 03_MATLAB/Validation/SineFourierF1Equivalence_20261102_082015/\n?? 04_Simscape/Images/Bob_and_Target_2.png\n?? 04_Simscape/Images/Target.png\n?? 07_Experiments/2026-10-25_23-25-40_VS_A6mm_F1.79Hz/simulation/comparison_alignment.json\n?? 07_Experiments/2026-10-25_23-27-19_VS_A6mm_F1.79Hz/simulation/comparison_alignment.json\n?? 07_Experiments/2026-10-25_23-49-15_VS_A6mm_F1.79Hz/simulation/\n?? 07_Experiments/2026-10-25_23-51-28_VS_A6mm_F1.79Hz/simulation/\n?? 07_Experiments/2026-10-25_23-58-03_VS_A10mm_F1.79Hz/simulation/\n?? 07_Experiments/2026-10-26_00-06-04_VS_A14mm_F1.79Hz/simulation/\n?? 07_Experiments/2026-10-26_00-30-30_VS_A10mm_F1.775Hz/simulation/\n?? 07_Experiments/2026-10-26_00-31-43_VS_A10mm_F1.775Hz/simulation/\n?? 07_Experiments/2026-10-26_00-39-21_VS_A30mm_F0.9Hz/simulation/\n?? 07_Experiments/2026-10-26_00-43-16_VS_A30mm_F0.925Hz/simulation/\n?? 07_Experiments/2026-10-26_00-48-49_VS_A40mm_F0.95Hz/simulation/\n?? 07_Experiments/2026-10-29_11-04-36_AR_A5mm_P-180deg/simulation/comparison_alignment.json\n?? 07_Experiments/2026-10-29_11-05-48_AR_A5mm_P22.5deg/simulation/comparison_alignment.json\n?? 07_Experiments/2026-10-29_12-26-41_VS_A5mm_F0.5Hz/simulation/comparison_alignment.json\n?? 07_Experiments/2026-10-29_12-39-29_AR_A7.5mm_P22.5deg/simulation/\n?? 07_Experiments/2026-10-29_13-48-18_VS_A5mm_F1.7Hz/simulation/\n?? 07_Experiments/2026-10-29_13-48-52_VS_A5mm_F1.78Hz/simulation/\n?? 07_Experiments/2026-10-29_13-49-29_AR_A7.5mm_P22.5deg/simulation/comparison_alignment.json\n?? 07_Experiments/2026-10-29_14-09-51_AR_A7.5mm_P22.5deg/simulation/\n?? 07_Experiments/2026-10-29_14-12-00_AR_A7.5mm_P22.5deg/simulation/\n?? 07_Experiments/2026-10-29_14-34-46_AR_A7.5mm_P22.5deg/simulation/\n?? 07_Experiments/2026-10-29_14-49-20_AR_A7.5mm_P22.5deg/simulation/\n?? 07_Experiments/2026-10-29_14-50-11_AR_A7.5mm_P22.5deg/simulation/\n?? 07_Experiments/2026-10-29_15-03-14_AR_A7.5mm_P22.5deg/simulation/\n?? 07_Experiments/2026-10-29_15-05-31_AR_A7.5mm_P22.5deg/simulation/\n?? 07_Experiments/2026-10-29_15-06-16_AR_A7.5mm_P22.5deg/simulation/\n?? 07_Experiments/2026-10-29_15-26-45_AR_A7.5mm_P22.5deg/simulation/\n?? 07_Experiments/2026-10-29_15-55-31_AR_A7.5mm_P22.5deg/simulation/\n?? 07_Experiments/2026-10-29_16-29-20_AR_A7.5mm_P22.5deg/simulation/\n?? 07_Experiments/2026-10-29_16-30-50_AR_A7.5mm_P22.5deg/simulation/\n?? 07_Experiments/2026-10-29_16-33-09_AR_A10mm_P22.5deg/simulation/\n?? 07_Experiments/2026-11-02_08-31-43_AUTO_RESONANCE_AR1_A7.5mm_P22.5deg/simulation/\n?? 07_Experiments/2026-11-02_08-31-43_AUTO_RESONANCE_AR1_A7.5mm_P22.5deg/simulation_DESKTOP-EH8QO9M_Nov-02-110929-2026_conflict_parent/\n?? 07_Experiments/2026-11-02_08-31-43_AUTO_RESONANCE_AR1_A7.5mm_P22.5deg/simulation_DESKTOP-EH8QO9M_Nov-02-110929-2026_conflict_parent_DESKTOP-EH8QO9M_Nov-02-110942-2026_conflict_parent/\n?? 07_Experiments/2026-11-02_10-00-53_AUTO_RESONANCE_AR1_A5mm_P22.5deg/\n?? 07_Experiments/2026-11-02_10-03-49_AUTO_RESONANCE_AR2_A5mm_P22.5deg/\n?? 07_Experiments/2026-11-02_10-06-13_AUTO_RESONANCE_AR3_A5mm_P22.5deg/\n?? 07_Experiments/2026-11-02_10-53-12_VS_A5mm_F1.8Hz/manifest.json\n?? 07_Experiments/2026-11-02_10-53-12_VS_A5mm_F1.8Hz/simulation_input.json\n?? 07_Experiments/2026-11-02_10-53-12_VS_A5mm_F1.8Hz/telemetry.csv\n?? 07_Experiments/2026-11-02_13-24-04_AUTO_RESONANCE_AR1_A5mm_P22.5deg/\n?? 07_Experiments/2026-11-02_13-29-42_AUTO_RESONANCE_AR2_A5mm_P22.5deg/\n?? 07_Experiments/2026-11-02_13-32-18_AUTO_RESONANCE_AR3_A5mm_P22.5deg/\n?? 07_Experiments/2026-11-02_13-33-25_AUTO_RESONANCE_AR1_A10mm_P22.5deg/\n?? 07_Experiments/2026-11-02_13-35-13_AUTO_RESONANCE_AR2_A10mm_P22.5deg/\n?? 07_Experiments/2026-11-02_13-37-31_AUTO_RESONANCE_AR3_A10mm_P22.5deg/\n?? 07_Experiments/2026-11-03_06-17-49_VS_A5mm_F1.74Hz/\n?? 07_Experiments/2026-11-03_06-18-38_VS_A5mm_F1.78Hz/\n?? 07_Experiments/2026-11-03_06-19-41_VS_A5mm_F1.82Hz/\n?? 07_Experiments/2026-11-03_06-21-27_VS_A7.5mm_F1.78Hz/\n?? 07_Experiments/2026-11-03_06-25-07_PARAMETRIC_ENHANCED_A5mm_P-30deg/\n?? 07_Experiments/2026-11-03_06-25-59_PARAMETRIC_ENHANCED_A5mm_P0deg/\n?? 07_Experiments/2026-11-03_06-26-51_PARAMETRIC_ENHANCED_A5mm_P30deg/\n?? 07_Experiments/2026-11-03_06-28-01_PARAMETRIC_ENHANCED_A7.5mm_P30deg/\n?? 07_Experiments/2026-11-03_06-32-56_AUTO_RESONANCE_AR1_A5mm_P10deg/\n?? 07_Experiments/2026-11-03_06-33-46_AUTO_RESONANCE_AR1_A5mm_P10deg/\n?? 07_Experiments/2026-11-03_06-34-38_AUTO_RESONANCE_AR1_A5mm_P20deg/\n?? 07_Experiments/2026-11-03_06-35-31_AUTO_RESONANCE_AR1_A5mm_P40deg/\n?? 07_Experiments/2026-11-03_06-36-31_AUTO_RESONANCE_AR1_A5mm_P50deg/\n?? 07_Experiments/2026-11-03_23-20-40_AUTO_RESONANCE_AR1_A5mm_P22.5deg/\n?? 07_Experiments/2026-11-03_23-26-07_AUTO_RESONANCE_AR1_A10mm_P22.5deg/\n?? 07_Experiments/2026-11-04_08-15-09_AUTO_RESONANCE_AR2_A5mm_P22.5deg/\n?? 07_Experiments/2026-11-04_08-50-38_AUTO_RESONANCE_AR1_A5mm_P90deg/\n?? 07_Experiments/2026-11-04_08-57-07_AUTO_RESONANCE_AR1_A5mm_P0deg/\n?? 07_Experiments/2026-11-04_08-58-11_AUTO_RESONANCE_AR1_A5mm_P5deg/\n?? 07_Experiments/2026-11-04_08-59-00_AUTO_RESONANCE_AR1_A5mm_P10deg/\n?? 07_Experiments/2026-11-04_08-59-51_AUTO_RESONANCE_AR1_A5mm_P15deg/\n?? 07_Experiments/2026-11-04_09-00-41_AUTO_RESONANCE_AR1_A5mm_P20deg/\n?? 07_Experiments/2026-11-04_09-01-30_AUTO_RESONANCE_AR1_A5mm_P25deg/\n?? 07_Experiments/2026-11-04_09-02-20_AUTO_RESONANCE_AR1_A5mm_P21deg/\n?? 07_Experiments/2026-11-04_09-03-28_AUTO_RESONANCE_AR1_A5mm_P20deg/\n?? 07_Experiments/2026-11-04_09-39-10_AUTO_RESONANCE_AR1_A5mm_P21deg/\n?? 07_Experiments/2026-11-04_09-41-16_AUTO_RESONANCE_AR1_A5mm_P22deg/\n?? 07_Experiments/2026-11-04_09-42-55_AUTO_RESONANCE_AR1_A5mm_P22.5deg/\n?? 07_Experiments/2026-11-04_09-43-44_AUTO_RESONANCE_AR1_A5mm_P20deg/\n?? 07_Experiments/2026-11-04_15-43-37_AUTO_RESONANCE_AR1_A5mm_P22.5deg/\n?? 07_Experiments/2026-11-20_15-03-02_FS/\n?? 07_Experiments/2026-11-20_15-04-04_VS_A8mm_F1.8Hz/\n?? 07_Experiments/2026-11-20_15-05-03_VS_A8mm_F1.7Hz/\n?? 07_Experiments/2026-11-20_15-06-29_AUTO_RESONANCE_AR2_A7.5mm_P22.5deg/\n?? 07_Experiments/2026-11-20_15-06-55_AUTO_RESONANCE_AR2_A7.5mm_P22.5deg/\n?? 07_Experiments/2026-11-20_15-07-50_AUTO_RESONANCE_AR2_A10mm_P22.5deg/\n?? 07_Experiments/2026-11-20_15-12-36_AUTO_RESONANCE_AR1_A7.5mm_P22.5deg/\n?? 07_Experiments/2026-11-20_15-15-29_AUTO_RESONANCE_AR1_A7.5mm_P22.5deg/\n?? 07_Experiments/2026-11-20_15-18-51_AR_A8mm_P22.5deg/\n?? 07_Experiments/2026-11-20_15-19-28_AR_A4mm_P22.5deg/\n?? 07_Experiments/2026-11-20_15-19-58_AUTO_RESONANCE_AR1_A5mm_P22.5deg/\n?? 07_Experiments/2026-11-20_15-20-32_VS_A8mm_F1.6Hz/\n?? 07_Experiments/2026-11-20_15-21-04_FS/\n?? 07_Experiments/2026-11-20_15-21-25_FS/\n?? 07_Experiments/2026-11-20_15-27-23_AUTO_RESONANCE_AR1_A7.5mm_P22.5deg/\n?? 07_Experiments/2026-11-20_15-27-54_AUTO_RESONANCE_AR1_A7.5mm_P22.5deg/\n?? 07_Experiments/2026-12-22_20-55-28_AUTO_RESONANCE_AR2_A7.5mm_P22.5deg/\n?? 07_Experiments/2026-12-22_21-32-08_AUTO_RESONANCE_AR2_A7.5mm_P22.5deg/\n?? 07_Experiments/2026-12-22_21-51-38_AUTO_RESONANCE_AR2_A7.5mm_P22.5deg/\n?? \"08_Presentations/2026-11-04_Mini_Seminar/Pendulum_Thesis_Mini_Seminar (without videos)- Lior Goldberg.pptx\"\n?? \"08_Presentations/2026-11-04_Mini_Seminar/Pendulum_Thesis_Mini_Seminar- Lior Goldberg.pptx\"\n?? \"08_Presentations/2026-11-04_Mini_Seminar/older versions/\"\n?? 08_Presentations/2026-11-04_Mini_Seminar/pendulum_test_rig_annotated.png\n?? 08_Presentations/Videos/\n?? Performance_Variant_Checkpoint.mat\n?? RigidPendulum_MassProperties.mat\n?? Successful_Bob_to_Target_Release.mp4\n?? resources/project/4GM1Id2JakObq3lhEZI3S0YATnQ/x-sJRtVyQC_QuMYsC0c_DPuUEQgd.xml\n?? resources/project/4GM1Id2JakObq3lhEZI3S0YATnQ/x-sJRtVyQC_QuMYsC0c_DPuUEQgp.xml\n?? resources/project/KAXfQgCar2Yb8zOxgvf9hdmLP1E/\n?? resources/project/Teq68oY1NFB6MGGxxB8Ls64Rmxs/iPyr8yzWmq2LOQL7-9vL_2V9KM8d.xml\n?? resources/project/Teq68oY1NFB6MGGxxB8Ls64Rmxs/iPyr8yzWmq2LOQL7-9vL_2V9KM8p.xml\n?? resources/project/Teq68oY1NFB6MGGxxB8Ls64Rmxs/otzFi0czK3ec3MpZpNVyVzq2wcYd.xml\n?? resources/project/Teq68oY1NFB6MGGxxB8Ls64Rmxs/otzFi0czK3ec3MpZpNVyVzq2wcYp.xml\n?? resources/project/Teq68oY1NFB6MGGxxB8Ls64Rmxs/tUVF3OWGMagUxpwDVNRo3C3jWJMd.xml\n?? resources/project/Teq68oY1NFB6MGGxxB8Ls64Rmxs/tUVF3OWGMagUxpwDVNRo3C3jWJMp.xml\n?? resources/project/c3DkdXZLKZylmUbRbApvsifJiyc/ShUfRRSy1FdxKNrc0kUs2zCaDaMd.xml\n?? resources/project/c3DkdXZLKZylmUbRbApvsifJiyc/jqeDWMEdOlv4G66I0Z6t6L6XuT8d.xml\n?? resources/project/c3DkdXZLKZylmUbRbApvsifJiyc/jqeDWMEdOlv4G66I0Z6t6L6XuT8p.xml\n?? resources/project/qaw0eS1zuuY1ar9TdPn1GMfrjbQ/Qfp48mJmitMyFt2NMgr1kR9P-ZMd.xml\n?? resources/project/qaw0eS1zuuY1ar9TdPn1GMfrjbQ/Qfp48mJmitMyFt2NMgr1kR9P-ZMp.xml\n?? resources/project/root/KAXfQgCar2Yb8zOxgvf9hdmLP1Ep.xml\n?? resources/project/x-sJRtVyQC_QuMYsC0c_DPuUEQg/"
+    }
+  },
+  "reference": {
+    "model": {
+      "path": "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\Thesis\\04_Simscape\\Models\\Pendulum_Release_Mechanism_Simscape_Model.slx",
+      "sha256": "060349828f935c95bc702c256f024844337c8ec2aae47c86fc35c6d922dde0ce"
+    },
+    "dictionary": {
+      "path": "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\Thesis\\04_Simscape\\Parameters\\Pendulum_Parameters.sldd",
+      "sha256": "2a7902021ffcb524c17d8c8565b5346a383aa5941341e02b125a63d1247eb9c6"
+    },
+    "chart_sha256_by_id": {
+      "152": "ca74c8448ed08e77e1f0cbbf3be4a9b02ba9f89f4eb0b999785646c391b44666",
+      "40": "8d874966217153fe98eb444d7257fcb019e38a739f489d3497c1bf4efefd3564",
+      "83": "64229bf61d282aae6307f46aab02599abaf988d81610d9c0dcc7d2e23c7c0e26",
+      "164": "2d6758a0ccd4ba30ebcec5a3b4063bf928fbf4c2950be0e552808a80c9a2a395",
+      "101": "787ff172fabe5d43eba1851631d77cc56c4cadd9ce8a2533fb083c2b14cd16c3",
+      "118": "4e0b19b81e734ce5bba702af3cf3848da6d36ab5af8e01b2461c28a546cab6f5",
+      "140": "b938d1d745ca39e3924ec4753e24e06ba27d2227a5c2c64698263f4b690fc85c"
+    },
+    "scheduler_table": {
+      "path": "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\lib\\fourier_scheduler\\src\\fourier_scheduler_tables.h",
+      "sha256": "619430ba897e67ce27d8a52a3e0112817738958dbd68d7c7f98165fe7e537937"
+    }
+  },
+  "versions": {
+    "matlab": "26.2.0.3476561 (R2026b) Update 3",
+    "regression_compiler": "gcc.exe (x86_64-posix-seh-rev1, Built by MinGW-Builds project) 14.2.0"
+  },
+  "configuration": {
+    "sample_time_s": 0.005,
+    "target_unit": "degrees",
+    "regulator_ki": 0,
+    "physical_operation": "not authorized"
+  },
+  "fixture_provenance": {
+    "archived_combined": "validation\\adaptive_pll\\data\\L1_combined_samples.csv verified against validation\\adaptive_pll\\provenance.json",
+    "archived_smoke": "first 220 samples of hash-verified L1_samples.csv",
+    "passive": "hash-verified stationary_D1EJDQO6OYXLII33_trial02 capture, nominal 5 ms scheduling without interpolation",
+    "synthetic": "make_synthetic_case.py, 1000 samples",
+    "narrowed_synthetic": "synthetic angle converted to IEEE binary32 then widened; other columns unchanged"
+  },
+  "commands": [
+    "python validation\\stage8b_v2\\make_archived_case.py --dataset L1_combined_samples.csv --output <new fixture>",
+    "python validation\\stage8b_v2\\make_passive_case.py --output <new fixture>",
+    "python validation\\stage8b_v2\\make_synthetic_case.py --output <new fixture>",
+    "python validation\\stage8b_v2\\run_reference_pipeline.py --input <fixture> --output <new reference>",
+    "python validation\\stage8b_v2\\evaluate.py --input <fixture> --reference <reference> --output-dir <new directory>",
+    "python -m unittest discover -s validation\\stage8b_v2 -p test_*.py -v",
+    "python validation\\stage8b_v2\\plot_replay.py --reference <reference> --high <candidate> --mixed <candidate> --output <new png>"
+  ],
+  "checks": {
+    "preservation": "five manifests, 50 historical hashes, 57 recorded sizes and second-resolution timestamps matched after work",
+    "new_tests": "4 passed, including original/narrowed fixtures and two interleaved C instances",
+    "reproducibility": "synthetic reference and both candidate output CSVs byte-identical across two executions",
+    "integrated_validation": "incomplete; see RESUME_REPORT.md",
+    "physical_or_realtime_readiness": "not established"
+  },
+  "artifacts": {
+    "archived_combined.png": {
+      "bytes": 455630,
+      "sha256": "f9c2de289c28040d5293e5050942d086aa8d424b6966cdf6337791146b320900"
+    },
+    "archived_combined_results\\high.csv": {
+      "bytes": 1819445,
+      "sha256": "3306093a143ced13881f23b7877c672de64d330e0e7f8cf541afd82ae145fff2"
+    },
+    "archived_combined_results\\high_differences.csv": {
+      "bytes": 285789,
+      "sha256": "52223b1dceccc8fc253bb4c9a739588483384bc2ee75499d29e64f21610ddf97"
+    },
+    "archived_combined_results\\metrics.json": {
+      "bytes": 7303,
+      "sha256": "996cc3e2131877154caa3ce3f8ea4ee2c3920878280cc8c5a9eeb3a789fac97d"
+    },
+    "archived_combined_results\\mixed.csv": {
+      "bytes": 1824471,
+      "sha256": "ae5d3f1754f83d1c3cd09213f9cf903615294b7e5fe7aa3f431d8d5647fabbf5"
+    },
+    "archived_combined_results\\mixed_differences.csv": {
+      "bytes": 1811571,
+      "sha256": "7c0113976b195e65bd6dc6824610cce60026f69428f404af0a5480624e01e455"
+    },
+    "evaluate.py": {
+      "bytes": 11195,
+      "sha256": "35f3237234bf8ec29ca4aa7e5adcab8e971328f4716b748d226147cd14252508"
+    },
+    "experimental_precision.py": {
+      "bytes": 2140,
+      "sha256": "3ca583563439b46d47d261e842d57de87b1ead757d874859e5d662b10e0167c6"
+    },
+    "fixture_archived_combined.csv": {
+      "bytes": 118461,
+      "sha256": "243baf2a7777817a3a1c37bd5550e7e21f68e8dbc7bee1ed85df04ffbdac8b3a"
+    },
+    "fixture_archived_smoke.csv": {
+      "bytes": 8679,
+      "sha256": "90da91db63c7bde0aa881bb51588b22c47a9caf923e1b7113c5a3d4bde604b5c"
+    },
+    "fixture_passive_stationary.csv": {
+      "bytes": 269225,
+      "sha256": "2bedc9975408c869b36f4f95c8f0e588470197e7ec5268346f0df543058714e5"
+    },
+    "fixture_synthetic_lifecycle.csv": {
+      "bytes": 46201,
+      "sha256": "40ce3b18f3fb6e4daf2ce172818d9a0db7b3f31f033634ff7ef86b213b117f60"
+    },
+    "fixture_synthetic_theta_f32.csv": {
+      "bytes": 46205,
+      "sha256": "9b6fce523270f262f062f51cbdd2ed0c52b06828f371262d6a64e56bcc935f05"
+    },
+    "make_archived_case.py": {
+      "bytes": 2017,
+      "sha256": "fe302531caed8367498d0a611fb2c537fc3d5482100a33091229c71870e821af"
+    },
+    "make_passive_case.py": {
+      "bytes": 2560,
+      "sha256": "f75bcf09184d697edea783780a79c41accadf75a19615fafc2bc228453c30e91"
+    },
+    "make_synthetic_case.py": {
+      "bytes": 1176,
+      "sha256": "26e7f39a979b5f1c47fc1ca1ba6f34f107e27d4e1afea0e8118831c12c5408f1"
+    },
+    "manifest.json": {
+      "bytes": 38478,
+      "sha256": "3290261cb81783aa9e503bd65dd9b82682e1397147f151b8cc65dab55ebb66f1"
+    },
+    "offline_pipeline.c": {
+      "bytes": 7143,
+      "sha256": "77871a2de9044676b11c56cde75089b8b93da4b84162926f5bb8939dcee39740"
+    },
+    "offline_pipeline.h": {
+      "bytes": 1234,
+      "sha256": "f733c24f8f7e54f3e52dccb23d11d87203bc4005fea3ce618e8c06106ecec00d"
+    },
+    "passive_results\\high.csv": {
+      "bytes": 1335341,
+      "sha256": "b6bc8cd5b2ef0ec753891c359ffc476a4f6dbd1788e0538a1e0e3f0c3218f6e4"
+    },
+    "passive_results\\high_differences.csv": {
+      "bytes": 523590,
+      "sha256": "bf9509242f5559bb6503e681b798d6f71126f5abd052e4f106deefb137bd9327"
+    },
+    "passive_results\\metrics.json": {
+      "bytes": 6515,
+      "sha256": "63c1e90032ea081f7f08a34d4eb9004193776f0fa022c0175d3f4b3afc135fa1"
+    },
+    "passive_results\\mixed.csv": {
+      "bytes": 1335341,
+      "sha256": "b6bc8cd5b2ef0ec753891c359ffc476a4f6dbd1788e0538a1e0e3f0c3218f6e4"
+    },
+    "passive_results\\mixed_differences.csv": {
+      "bytes": 523590,
+      "sha256": "bf9509242f5559bb6503e681b798d6f71126f5abd052e4f106deefb137bd9327"
+    },
+    "passive_stationary.png": {
+      "bytes": 128368,
+      "sha256": "77801386cb7315f8fd76b9eba4d4cfa7a68c1cde248a514c00119a8c54f1ef91"
+    },
+    "pll_archive_comparison.csv": {
+      "bytes": 4028,
+      "sha256": "61599779619b1cad288b579fe624a638e7ce4e1523ef6a392472c8a23bcb0fda"
+    },
+    "pll_archive_comparison_repeat.csv": {
+      "bytes": 4028,
+      "sha256": "61599779619b1cad288b579fe624a638e7ce4e1523ef6a392472c8a23bcb0fda"
+    },
+    "pll_archive_comparison_repeat2.csv": {
+      "bytes": 4028,
+      "sha256": "61599779619b1cad288b579fe624a638e7ce4e1523ef6a392472c8a23bcb0fda"
+    },
+    "plot_replay.py": {
+      "bytes": 3421,
+      "sha256": "92479c25727838e4d192e937373017e5878ffe70c851afb2034623e3ac802012"
+    },
+    "probe_pll.m": {
+      "bytes": 3462,
+      "sha256": "2d46f3bc8ae7df0b1b8e1542a0861729295abb642f1197b9231f7c54c5dd9895"
+    },
+    "probe_pll.py": {
+      "bytes": 3154,
+      "sha256": "269ee26b824ff85999f136fb89fe181280994eb3b5df170f140f13aaab87619f"
+    },
+    "README.md": {
+      "bytes": 6719,
+      "sha256": "110240f75fc0d8652e4f8c95ec502b6ba3bc95a20661643cdd1c669ea233743f"
+    },
+    "reference_archived_combined.csv": {
+      "bytes": 1810055,
+      "sha256": "403d628ee7f84ac13f0c0baddf93d5e47f115f239f1f0e943f08f6a16d441bc7"
+    },
+    "reference_archived_smoke.csv": {
+      "bytes": 61311,
+      "sha256": "ead9ad64ec522445ed82d53551620b4c51335bd46dac9ac3ff5051655143056c"
+    },
+    "reference_passive_stationary.csv": {
+      "bytes": 1251180,
+      "sha256": "f5d44739c00b8b8b60616b6f31ca461c6cf766d8ea61610aa1c0ba0d9c4112f9"
+    },
+    "reference_pipeline.m": {
+      "bytes": 4105,
+      "sha256": "f59ea78b92bad145ef34f4f0de2f8efdf13c595c100355c1dc1ccc4cfa7679cb"
+    },
+    "reference_synthetic_lifecycle.csv": {
+      "bytes": 400975,
+      "sha256": "540f5009a72b36ca38cd847f20a0ae9ce5a05702b35ee1770531745933cbba5d"
+    },
+    "reference_synthetic_lifecycle_repeat.csv": {
+      "bytes": 458563,
+      "sha256": "a6444378235e6b09a223ea732bf9da2dfc3b91af98ed194be06384586feaf351"
+    },
+    "reference_synthetic_lifecycle_v2.csv": {
+      "bytes": 458563,
+      "sha256": "a6444378235e6b09a223ea732bf9da2dfc3b91af98ed194be06384586feaf351"
+    },
+    "reference_synthetic_theta_f32.csv": {
+      "bytes": 458587,
+      "sha256": "7e60633ac1352e4d350b69d13266f007c5e07a979ace25a0908d46d824285ebd"
+    },
+    "RESUME_REPORT.md": {
+      "bytes": 8789,
+      "sha256": "bbb5f93aff9358302de7ac48e0293e541f76ffc047cf3a30effeaa341e682068"
+    },
+    "run_reference_pipeline.py": {
+      "bytes": 5061,
+      "sha256": "328edc6e9c1d56f5b1fea86d39535dade5e84eacdd29ec66a153d9f84aea92e1"
+    },
+    "smoke_results\\high.csv": {
+      "bytes": 68930,
+      "sha256": "98d6766e33cbe82ff5349b4d43bb43746794741cb571097c9b290c1c5d6f5fbd"
+    },
+    "smoke_results\\metrics.json": {
+      "bytes": 6805,
+      "sha256": "597ba22bc3fbba14527057cf870fbea34ad64fb1656274e60d597afe42ecb435"
+    },
+    "smoke_results\\mixed.csv": {
+      "bytes": 68940,
+      "sha256": "5b3310e164ad4be0e751e36914c83705df8d49389671f404cc896f44916e6f6c"
+    },
+    "synthetic_lifecycle.png": {
+      "bytes": 235132,
+      "sha256": "5b1203fd7317000c4ff48e7a26724c3758fdf414f44416c6f8451389651b4a5d"
+    },
+    "synthetic_results_repeat\\high.csv": {
+      "bytes": 472726,
+      "sha256": "f53feff6f5f9ce174959bdb4450eca29d07ed32f46685ad9899bce4e8b564609"
+    },
+    "synthetic_results_repeat\\high_differences.csv": {
+      "bytes": 105613,
+      "sha256": "6dc22b1836f3a8666224949c1b097e35fced301466368708c88044e9b3079b88"
+    },
+    "synthetic_results_repeat\\metrics.json": {
+      "bytes": 7021,
+      "sha256": "dfb4bc681f19562cf463e248900e4367b7602d212051f421ff0192bdc335e992"
+    },
+    "synthetic_results_repeat\\mixed.csv": {
+      "bytes": 474401,
+      "sha256": "1e70e1b0b43b80c52b614b1d0293695aa0296a2e6d5e8222ce4c97ec3b89fc2c"
+    },
+    "synthetic_results_repeat\\mixed_differences.csv": {
+      "bytes": 365854,
+      "sha256": "5c1ffdd8e8289fb917c7692b627f8f0418144b0a1593cc913df184aa1155ba34"
+    },
+    "synthetic_results_v2\\high.csv": {
+      "bytes": 472726,
+      "sha256": "f53feff6f5f9ce174959bdb4450eca29d07ed32f46685ad9899bce4e8b564609"
+    },
+    "synthetic_results_v2\\high_differences.csv": {
+      "bytes": 105613,
+      "sha256": "6dc22b1836f3a8666224949c1b097e35fced301466368708c88044e9b3079b88"
+    },
+    "synthetic_results_v2\\metrics.json": {
+      "bytes": 6930,
+      "sha256": "793070a71e90160723819c6b004970a236465b186ac9cd7637c7bc8d17f397a3"
+    },
+    "synthetic_results_v2\\mixed.csv": {
+      "bytes": 474401,
+      "sha256": "1e70e1b0b43b80c52b614b1d0293695aa0296a2e6d5e8222ce4c97ec3b89fc2c"
+    },
+    "synthetic_results_v2\\mixed_differences.csv": {
+      "bytes": 365854,
+      "sha256": "5c1ffdd8e8289fb917c7692b627f8f0418144b0a1593cc913df184aa1155ba34"
+    },
+    "test_experimental_precision.py": {
+      "bytes": 8441,
+      "sha256": "5b9c7c883317db44867881dccce5cc6a81fec1c066fbb3550dcfca1be5333d20"
+    },
+    "test_pipeline.py": {
+      "bytes": 2588,
+      "sha256": "e65d0f9776beee28cf09fac020a73774bd344ac17a06ab7ffc7a62246e00184a"
+    },
+    "timing_audit.m": {
+      "bytes": 5316,
+      "sha256": "6e1e6112221f70f12078c22a9c326aa98eb47dbdfb958729ff853d398d26b99b"
+    },
+    "timing_full_observations.mat": {
+      "bytes": 5214,
+      "sha256": "a8560743db19f6994b6450b1d608cf9e3f69e512308c7a956dde42c154638a47"
+    },
+    "timing_isolated.m": {
+      "bytes": 3907,
+      "sha256": "529a61d75d4136e3fe5e6c0c0a8d76d1c52b6a294d109d5768ad677917d92646"
+    },
+    "timing_isolated_observations.mat": {
+      "bytes": 8298,
+      "sha256": "63e33ffb2a80a7dbf26341f235c3c49a333069956e991517fa6a4bdeac7dce6d"
+    }
+  },
+  "self_hash": "not included to avoid a self-referential digest"
+}

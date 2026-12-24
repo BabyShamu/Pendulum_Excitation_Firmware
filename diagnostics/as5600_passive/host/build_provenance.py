@@ -3,22 +3,18 @@ from __future__ import annotations
 import configparser
 import hashlib
 import json
-import os
 import re
 import secrets
-import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-PROJECT_DIR = SCRIPT_DIR.parent
-REPOSITORY_ROOT = PROJECT_DIR.parents[1]
-sys.path.insert(0, str(SCRIPT_DIR))
-
-from provenance import firmware_build_id, sha256_file  # noqa: E402
+SCRIPT_DIR: Path
+PROJECT_DIR: Path
+REPOSITORY_ROOT: Path
+provenance_module: Any
 
 
 def _utc_now() -> str:
@@ -65,32 +61,18 @@ def _package_version(platform: Any, package_name: str) -> dict[str, str]:
     return {"name": metadata["name"], "version": metadata["version"]}
 
 
-def _compiler_versions(env: Any) -> dict[str, str]:
-    process_environment = os.environ.copy()
-    scons_environment = env.get("ENV", {})
-    if scons_environment.get("PATH"):
-        process_environment["PATH"] = scons_environment["PATH"]
-
-    compiler_name = env.subst("$CC").strip('"')
-    compiler_path = shutil.which(
-        compiler_name, path=process_environment.get("PATH")
-    )
-    if compiler_path is None:
-        candidate = Path(compiler_name)
-        if candidate.is_file():
-            compiler_path = str(candidate)
-    if compiler_path is None:
-        raise RuntimeError(f"configured compiler is unavailable: {compiler_name}")
-
-    linker_path = Path(compiler_path).with_name("arm-none-eabi-ld.exe")
+def _compiler_versions(toolchain_dir: Path) -> dict[str, str]:
+    compiler_path = toolchain_dir / "bin" / "arm-none-eabi-gcc.exe"
+    linker_path = toolchain_dir / "bin" / "arm-none-eabi-ld.exe"
     versions = {}
     for name, executable in (("compiler", compiler_path), ("linker", linker_path)):
+        if not executable.is_file():
+            raise RuntimeError(f"configured toolchain executable is missing: {executable}")
         result = subprocess.run(
             [str(executable), "--version"],
             check=True,
             capture_output=True,
             text=True,
-            env=process_environment,
         )
         versions[name] = result.stdout.splitlines()[0]
     return versions
@@ -150,6 +132,7 @@ def _build_directory(env: Any) -> Path:
 
 
 def _configure_build(env: Any) -> None:
+    scons_module = __import__("SCons")
     platform = env.PioPlatform()
     platform_dir = Path(platform.get_dir())
     platform_metadata = json.loads(
@@ -161,9 +144,11 @@ def _configure_build(env: Any) -> None:
             "toolchain-gccarmnoneeabi",
             "framework-stm32cubeg4",
             "tool-ldscripts-ststm32",
-            "tool-scons",
         )
     }
+    toolchain_dir = Path(platform.get_package_dir("toolchain-gccarmnoneeabi"))
+    scons_version = scons_module.__version__
+    compiler_versions = _compiler_versions(toolchain_dir)
 
     source_hashes, source_tree_sha256 = _source_hashes()
     git_status = _git_output("status", "--porcelain=v1", "--untracked-files=all")
@@ -189,14 +174,15 @@ def _configure_build(env: Any) -> None:
             "version": platform_metadata["version"],
         },
         "packages": package_versions,
+        "scons_version": scons_version,
         "build_settings": _build_settings(env),
-        "compiler_versions": _compiler_versions(env),
+        "compiler_versions": compiler_versions,
         "protocol_version": _protocol_version(),
     }
     identity_bytes = json.dumps(
         identity_inputs, sort_keys=True, separators=(",", ":")
     ).encode("utf-8")
-    identifier = firmware_build_id(identity_bytes)
+    identifier = provenance_module.firmware_build_id(identity_bytes)
 
     build_dir = _build_directory(env)
     generated_dir = build_dir / "generated"
@@ -214,6 +200,7 @@ def _configure_build(env: Any) -> None:
     prebuild_info = {
         "firmware_build_id": identifier,
         "identity_format": "D1",
+        "build_identity_inputs": identity_inputs,
         "identity_fingerprint_sha256": hashlib.sha256(identity_bytes).hexdigest(),
         "build_nonce": build_nonce,
         "build_started_utc": build_started_utc,
@@ -239,6 +226,7 @@ def _configure_build(env: Any) -> None:
         "toolchain": {
             "platformio_core": __import__("platformio").__version__,
             "packages": package_versions,
+            "scons_version": scons_version,
             "compiler_versions": identity_inputs["compiler_versions"],
         },
         "build_settings": identity_inputs["build_settings"],
@@ -249,10 +237,10 @@ def _configure_build(env: Any) -> None:
         encoding="utf-8",
     )
 
-    def write_manifest(source: Any, target: Any, action_env: Any) -> None:
-        final_build_dir = _build_directory(action_env)
+    def write_manifest(source: Any, target: Any, env: Any) -> None:
+        final_build_dir = _build_directory(env)
         info = json.loads(info_path.read_text(encoding="utf-8"))
-        program_name = action_env.subst("$PROGNAME")
+        program_name = env.subst("$PROGNAME")
         artifact_paths = {
             "elf": final_build_dir / f"{program_name}.elf",
             "bin": final_build_dir / f"{program_name}.bin",
@@ -263,7 +251,7 @@ def _configure_build(env: Any) -> None:
             if path.is_file():
                 artifacts[name] = {
                     "file": path.name,
-                    "sha256": sha256_file(path),
+                    "sha256": provenance_module.sha256_file(path),
                 }
             elif name in ("elf", "bin"):
                 raise RuntimeError(f"required build artifact is missing: {path}")
@@ -271,6 +259,7 @@ def _configure_build(env: Any) -> None:
         manifest = {
             "manifest_version": 1,
             **info,
+            "build_settings": _build_settings(env),
             "manifest_generated_utc": _utc_now(),
             "artifacts": artifacts,
         }
@@ -285,10 +274,21 @@ def _configure_build(env: Any) -> None:
     env.AddPostAction("$BUILD_DIR/${PROGNAME}.bin", write_manifest)
 
 
-try:
-    Import("env")
-except NameError:
+import_from_scons = globals().get("Import")
+if callable(import_from_scons):
+    import_from_scons("env")
+    env = globals().get("env")
+else:
     env = None
 
 if env is not None:
+    project_directory = env.subst("$PROJECT_DIR")
+    if not project_directory or project_directory == "$PROJECT_DIR":
+        raise RuntimeError("PlatformIO did not provide PROJECT_DIR to the pre-build script")
+    PROJECT_DIR = Path(project_directory).resolve()
+    SCRIPT_DIR = PROJECT_DIR / "host"
+    REPOSITORY_ROOT = PROJECT_DIR.parents[1]
+    sys.path.insert(0, str(SCRIPT_DIR))
+    import provenance as provenance_module
+
     _configure_build(env)

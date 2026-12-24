@@ -1,0 +1,4 @@
+#define adaptive_pll_step v4_diagnostic_pll_step
+#define predictive_governor_init v4_diagnostic_bypass_init
+#define predictive_governor_step v4_diagnostic_bypass_step
+#include "offline_pipeline.c"

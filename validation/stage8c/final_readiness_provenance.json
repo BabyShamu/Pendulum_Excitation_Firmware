@@ -1,0 +1,39 @@
+{
+  "status": "disconnected; all three candidates blocked pending review gates",
+  "build_identity": "78c0d7d13e3a4444",
+  "verified_new_artifacts": 106,
+  "verified_new_inputs": 30,
+  "accepted_artifacts_verified": 101,
+  "accepted_inputs_verified": 27,
+  "checkpoint_artifacts_verified": 13,
+  "files_excluding_self": {
+    "diagnostics\\adaptive_fourier_benchmark\\v170_fault\\fault.c": {
+      "bytes": 2150,
+      "sha256": "703ac4d5ed3fd7db9c967d8e4985289901a1a6db795386c20240bc44d0e4a490"
+    },
+    "validation\\stage8c\\build_fault_review.py": {
+      "bytes": 6905,
+      "sha256": "56b848e774341d8246f8fd0397b92ee0d01cad94e7ac847b33bd88065a352b1c"
+    },
+    "validation\\stage8c\\test_fault_review.py": {
+      "bytes": 2116,
+      "sha256": "a5d07f4cad08ed39cac61232406c1b0b65a2877e7ec666ff0fa200c3a7b8188d"
+    },
+    "validation\\stage8c\\FINAL_READINESS_REVIEW.md": {
+      "bytes": 14846,
+      "sha256": "4fd5479c40a1ef22b601fa8e6aec4a00740d699ce73e7bef85017e6fc6faca5b"
+    },
+    "validation\\stage8c\\build170_fault_review\\manifest.json": {
+      "bytes": 145961,
+      "sha256": "2008f2c54f095fb6456c107366fd201c050c4018f8a28de7bb1320a1eaf0b7ec"
+    },
+    "validation\\stage8c\\manifest_170.json": {
+      "bytes": 37190,
+      "sha256": "68c74360436b6621f769aeb922ef8c8ed40a40e6d2834592f437e28a3381c310"
+    },
+    "validation\\stage8c\\build170_verified\\manifest.json": {
+      "bytes": 135409,
+      "sha256": "4e243dec94bf279ae3560edb8d99ffb6b76144cab03b59ac7e8999ad95bf0105"
+    }
+  }
+}

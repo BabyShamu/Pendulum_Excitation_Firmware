@@ -1,0 +1,27 @@
+C:\Users\Lior\Documents\Education\Studies\Masters\Thesis\8- Code\Pendulum_Excitation_Firmware\validation\stage8c\build160_short_c\benchmark.elf  :
+section              size        addr
+.isr_vector           472   134217728
+.text               32148   134218200
+.rodata             17864   134250352
+.ARM.extab              0   134268216
+.ARM                    8   134268216
+.preinit_array          0   134268224
+.init_array             4   134268224
+.fini_array             4   134268228
+.data                  84   536870912
+.bss                 4328   536871000
+._user_heap_stack   16896   536875328
+.ARM.attributes        46           0
+.comment               57           0
+.debug_line          2833           0
+.debug_line_str       301           0
+.debug_info          2589           0
+.debug_abbrev         660           0
+.debug_aranges        288           0
+.debug_str           2597           0
+.debug_frame          648           0
+.debug_loclists      2436           0
+.debug_rnglists       155           0
+Total               84418
+
+

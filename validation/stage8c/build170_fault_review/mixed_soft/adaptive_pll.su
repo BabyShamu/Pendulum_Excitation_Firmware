@@ -1,0 +1,6 @@
+C:\Users\Lior\Documents\Education\Studies\Masters\Thesis\8- Code\Pendulum_Excitation_Firmware\lib\adaptive_pll\src\adaptive_pll.c:168:39:empty_firmware_output	16	static
+C:\Users\Lior\Documents\Education\Studies\Masters\Thesis\8- Code\Pendulum_Excitation_Firmware\lib\adaptive_pll\src\adaptive_pll.c:28:6:adaptive_pll_reset	0	static
+C:\Users\Lior\Documents\Education\Studies\Masters\Thesis\8- Code\Pendulum_Excitation_Firmware\lib\adaptive_pll\src\adaptive_pll.c:55:23:adaptive_pll_step	56	static
+C:\Users\Lior\Documents\Education\Studies\Masters\Thesis\8- Code\Pendulum_Excitation_Firmware\lib\adaptive_pll\src\adaptive_pll.c:186:6:adaptive_pll_firmware_reset	8	static
+C:\Users\Lior\Documents\Education\Studies\Masters\Thesis\8- Code\Pendulum_Excitation_Firmware\lib\adaptive_pll\src\adaptive_pll.c:202:39:reject_and_reset.constprop	8	static
+C:\Users\Lior\Documents\Education\Studies\Masters\Thesis\8- Code\Pendulum_Excitation_Firmware\lib\adaptive_pll\src\adaptive_pll.c:213:32:adaptive_pll_firmware_update	72	static

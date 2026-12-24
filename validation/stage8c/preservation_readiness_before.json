@@ -1,0 +1,14 @@
+{
+  "stage3-baseline-hashes.json": 322,
+  "stage3-diagnostic-hashes.json": 44,
+  "stage4-baseline-hashes.json": 376,
+  "stage8a-preservation.json": 580,
+  "stage8b-baseline.json": 586,
+  "stage8b_v2_artifacts": 103,
+  "historical_hashes": 50,
+  "historical_timestamps": 57,
+  "historical_placeholders": 7,
+  "arm_build_artifacts": 69,
+  "stage8b_final_manifest_sha256": "9c3483fcfe76ab5830a40f4e9a33aec0908d19278f9a68cd543968712360efcf",
+  "arm_build_manifest_sha256": "6d3e42d9dc40d913b29c49e83fea390e31b58459c196cefe36d84a4f5b5a6afb"
+}

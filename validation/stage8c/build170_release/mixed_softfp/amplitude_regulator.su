@@ -1,0 +1,3 @@
+C:\Users\Lior\Documents\Education\Studies\Masters\Thesis\8- Code\Pendulum_Excitation_Firmware\lib\amplitude_regulator\src\amplitude_regulator.c:15:15:clamp	16	static
+C:\Users\Lior\Documents\Education\Studies\Masters\Thesis\8- Code\Pendulum_Excitation_Firmware\lib\amplitude_regulator\src\amplitude_regulator.c:20:30:amplitude_regulator_init	8	static
+C:\Users\Lior\Documents\Education\Studies\Masters\Thesis\8- Code\Pendulum_Excitation_Firmware\lib\amplitude_regulator\src\amplitude_regulator.c:27:30:amplitude_regulator_step	120	static

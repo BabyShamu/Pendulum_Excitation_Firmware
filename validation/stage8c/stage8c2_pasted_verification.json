@@ -1,0 +1,97 @@
+{
+  "candidate": "mixed_softfp",
+  "failures": [],
+  "differences": {
+    "phase": 0.0,
+    "frequency": -4.76837158203125e-07,
+    "amplitude": 5.960464477539063e-08,
+    "scaling": 0.0,
+    "rho": 0.0,
+    "raw": 0.0,
+    "command": 0.0,
+    "lambda_": 0.0
+  },
+  "stack_watermark_bytes": 1748,
+  "timings": {
+    "0": {
+      "count": 3000,
+      "min_cycles": 143,
+      "max_cycles": 1168,
+      "sum_cycles": 2726467,
+      "over_5ms": 0
+    },
+    "1": {
+      "count": 3000,
+      "min_cycles": 7739,
+      "max_cycles": 9428,
+      "sum_cycles": 26581354,
+      "over_5ms": 0
+    },
+    "2": {
+      "count": 3000,
+      "min_cycles": 72,
+      "max_cycles": 632,
+      "sum_cycles": 1793080,
+      "over_5ms": 0
+    },
+    "3": {
+      "count": 3000,
+      "min_cycles": 786,
+      "max_cycles": 302919,
+      "sum_cycles": 853765794,
+      "over_5ms": 0
+    },
+    "4": {
+      "count": 3000,
+      "min_cycles": 292,
+      "max_cycles": 4845,
+      "sum_cycles": 6062151,
+      "over_5ms": 0
+    },
+    "5": {
+      "count": 3000,
+      "min_cycles": 133,
+      "max_cycles": 33184,
+      "sum_cycles": 62683764,
+      "over_5ms": 0
+    },
+    "6": {
+      "count": 3000,
+      "min_cycles": 227419,
+      "max_cycles": 42228616,
+      "sum_cycles": 16742871765,
+      "over_5ms": 2171
+    },
+    "7": {
+      "count": 3000,
+      "min_cycles": 3359,
+      "max_cycles": 3564,
+      "sum_cycles": 10126630,
+      "over_5ms": 0
+    },
+    "8": {
+      "count": 3000,
+      "min_cycles": 252391,
+      "max_cycles": 42579849,
+      "sum_cycles": 17734319205,
+      "over_5ms": 2412
+    },
+    "9": {
+      "count": 3000,
+      "min_cycles": 251550,
+      "max_cycles": 42578953,
+      "sum_cycles": 17731601707,
+      "over_5ms": 2412
+    },
+    "10": {
+      "count": 1000,
+      "min_cycles": 1,
+      "max_cycles": 3,
+      "sum_cycles": 1002,
+      "over_5ms": 0
+    }
+  },
+  "computation_budget_met": false,
+  "interpretation": "Mixed host milestone comparison; timing threshold uses nominal clock.",
+  "provenance_note": "Operator-pasted report; original capture and upload evidence not supplied. Nominal clock only."
+}

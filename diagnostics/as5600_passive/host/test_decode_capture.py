@@ -2,11 +2,14 @@ import struct
 import io
 import hashlib
 import json
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from capture_serial import _copy_serial_stream
+from capture_serial import _capture_stream, capture
 from decode_capture import (
     ANGLE_MISSING,
     CLASSIFICATIONS,
@@ -26,8 +29,15 @@ from decode_capture import (
 )
 from provenance import firmware_build_id, sha256_file
 
-EXPECTED_BUILD_ID = "D1ABCDEFGHIJKLMN"
-OTHER_BUILD_ID = "D1QRSTUVWXYZABCD"
+
+def identity_for(seed):
+    identity = {"identity_format": "D1", "test_seed": seed}
+    canonical = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
+    return identity, firmware_build_id(canonical), hashlib.sha256(canonical).hexdigest()
+
+
+EXPECTED_BUILD_ID = identity_for("expected")[1]
+OTHER_BUILD_ID = identity_for("other")[1]
 
 def sample_frame(schedule, attempt, scheduled, start, end, tx_enqueue, flags, kind=0):
     payload = SAMPLE.pack(
@@ -54,15 +64,71 @@ def session_frame(build_id=EXPECTED_BUILD_ID):
     return encode_frame(FRAME_SESSION, payload)
 
 
-def write_test_manifest(directory, build_id=EXPECTED_BUILD_ID):
+def zero_frame(index=1):
+    return encode_frame(FRAME_SAMPLE, SAMPLE.pack(
+        index, index, 5000 * index, 5000 * index + 1, 5000 * index + 2,
+        5000 * index + 3, 1000, 1000,
+        FLAG_ATTEMPTED | FLAG_ZERO_VALID | FLAG_MEASUREMENT_VALID, 6, 0,
+    ))
+
+
+class FakeSerial:
+    def __init__(self, chunks):
+        self.chunks = list(chunks)
+        self.now = 0
+        self.sent = []
+
+    def clock(self):
+        return self.now
+
+    @property
+    def in_waiting(self):
+        return len(self.chunks[0][1]) if self.chunks and self.chunks[0][0] <= self.now else 0
+
+    def read(self, size):
+        self.now += 1_000_000
+        if self.chunks and self.chunks[0][0] <= self.now:
+            return self.chunks.pop(0)[1]
+        return b""
+
+    def write(self, data):
+        self.sent.append((self.now, data))
+        return len(data)
+
+    def open(self):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+
+def run_capture(chunks, *, zero=True, seconds=0.01, session_timeout=0.02,
+                zero_timeout=0.02, completion_timeout=0.005, manifest=None):
+    connection = FakeSerial([(int(t * 1e9), data) for t, data in chunks])
+    output = io.BytesIO()
+    result = _capture_stream(
+        connection, output, seconds, EXPECTED_BUILD_ID,
+        manifest or {"valid": True, "firmware_build_id": EXPECTED_BUILD_ID},
+        zero, session_timeout, zero_timeout, completion_timeout, connection.clock,
+    )
+    return result, output.getvalue(), connection
+
+
+def write_test_manifest(directory, identity_seed="expected"):
     elf_path = directory / "test.elf"
     bin_path = directory / "test.bin"
     elf_path.write_bytes(b"synthetic elf")
     bin_path.write_bytes(b"synthetic bin")
     manifest_path = directory / "firmware.build-manifest.json"
+    identity, build_id, fingerprint = identity_for(identity_seed)
     manifest = {
         "manifest_version": 1,
         "firmware_build_id": build_id,
+        "build_identity_inputs": identity,
+        "identity_fingerprint_sha256": fingerprint,
         "artifacts": {
             "elf": {"file": elf_path.name, "sha256": sha256_file(elf_path)},
             "bin": {"file": bin_path.name, "sha256": sha256_file(bin_path)},
@@ -94,6 +160,179 @@ def write_capture_sidecar(raw_path, raw_bytes, manifest_path=None, expected_id=E
     )
 
 
+class SessionCaptureTests(unittest.TestCase):
+    def test_capture_writes_sidecar_and_raw_on_success_and_timeout(self):
+        for success in (True, False):
+            with self.subTest(success=success), tempfile.TemporaryDirectory() as temp_dir:
+                directory = Path(temp_dir)
+                manifest_path, _ = write_test_manifest(directory)
+                chunks = [(1_000_000, session_frame()), (3_000_000, zero_frame())] if success else [(1_000_000, b"unframed")]
+                fake = FakeSerial(chunks)
+                module = types.SimpleNamespace(Serial=lambda **kwargs: fake, __version__="fake")
+                output = directory / "capture.bin"
+                with patch.dict(sys.modules, {"serial": module}), patch(
+                    "capture_serial._capture_stream",
+                    side_effect=lambda *args: _capture_stream(*args, clock=fake.clock),
+                ):
+                    status = capture("FAKE", output, 0.01, True, EXPECTED_BUILD_ID,
+                                     manifest_path, 0.02, 0.02, 0.005)
+                raw = output.read_bytes()
+                sidecar = json.loads(output.with_suffix(".bin.capture.json").read_text(encoding="utf-8"))
+                self.assertEqual(raw, b"".join(chunk for _, chunk in chunks))
+                self.assertEqual(sidecar["raw_capture_sha256"], hashlib.sha256(raw).hexdigest())
+                self.assertEqual(sidecar["capture_metadata_version"], 3)
+                self.assertEqual(status, 0 if success else 2)
+                self.assertEqual(sidecar["provenance_status"], "pending_decode" if success else "unverified")
+                self.assertFalse(fake.dtr)
+                self.assertFalse(fake.rts)
+                report = decode_file(output, directory / "derived.csv", directory / "report.json")
+                self.assertEqual(report["provenance"]["verified"], success)
+
+    def test_split_session_pre_samples_and_confirmed_zero(self):
+        pre = sample_frame(0, 0, 0, 1, 2, 3, FLAG_ATTEMPTED, kind=4)
+        session = session_frame()
+        zero = zero_frame()
+        measurement = sample_frame(2, 2, 10000, 10001, 10002, 10003,
+                                   FLAG_ATTEMPTED | FLAG_ZERO_VALID | FLAG_MEASUREMENT_VALID)
+        chunks = [(0.001, pre + session[:9]), (0.002, session[9:]),
+                  (0.004, zero), (0.006, measurement)]
+        result, raw, connection = run_capture(chunks)
+        self.assertEqual(raw, b"".join(chunk for _, chunk in chunks))
+        self.assertEqual(result["session_acquisition"], "matched")
+        self.assertEqual(result["zero_confirmation"], "confirmed")
+        self.assertEqual(connection.sent[0][1], b"ZERO")
+        self.assertEqual(result["measurement_start_offset"], len(pre + session + zero))
+        self.assertEqual(raw[result["measurement_start_offset"]:result["measurement_end_offset"]], measurement)
+        self.assertGreaterEqual(result["measurement_start_monotonic_ns"],
+                                result["zero_confirmation_monotonic_ns"])
+        self.assertGreaterEqual(result["actual_measurement_duration_s"], 0.01)
+        self.assertEqual(result["boundary_completion"], "frame_boundary")
+
+    def test_bad_crc_and_timeout_never_send_zero(self):
+        corrupt = bytearray(session_frame())
+        corrupt[-1] ^= 1
+        result, raw, connection = run_capture([(0.001, bytes(corrupt))])
+        self.assertEqual(raw, bytes(corrupt))
+        self.assertEqual(result["session_acquisition"], "session_timeout")
+        self.assertEqual(result["measurement_status"], "not_started")
+        self.assertEqual(connection.sent, [])
+
+    def test_mismatch_and_invalid_manifest_do_not_send_zero(self):
+        for frame, manifest in [
+            (session_frame(OTHER_BUILD_ID), {"valid": True, "firmware_build_id": EXPECTED_BUILD_ID}),
+            (session_frame(), {"valid": False, "firmware_build_id": EXPECTED_BUILD_ID}),
+        ]:
+            with self.subTest(frame=frame, manifest=manifest):
+                result, raw, connection = run_capture([(0.001, frame)], manifest=manifest)
+                self.assertEqual(raw, frame)
+                self.assertEqual(result["session_acquisition"], "session_identity_or_manifest_mismatch")
+                self.assertEqual(connection.sent, [])
+
+    def test_zero_timeout_and_stale_zero_cannot_start_measurement(self):
+        data = session_frame() + zero_frame()
+        result, raw, connection = run_capture([(0.001, data)])
+        self.assertEqual(raw, data)
+        self.assertEqual(connection.sent[0][1], b"ZERO")
+        self.assertEqual(result["zero_confirmation"], "zero_timeout")
+        self.assertIsNone(result["measurement_start_offset"])
+
+    def test_invalid_zero_confirmation_is_rejected(self):
+        invalid = sample_frame(1, 1, 5000, 5001, 5002, 5003,
+                               FLAG_ATTEMPTED | FLAG_ZERO_VALID, kind=6)
+        result, _, _ = run_capture([(0.001, session_frame()), (0.003, invalid)])
+        self.assertEqual(result["zero_confirmation"], "zero_timeout")
+
+    def test_unexpected_session_restart_interrupts_measurement(self):
+        chunks = [(0.001, session_frame()), (0.003, zero_frame()),
+                  (0.005, session_frame())]
+        result, raw, _ = run_capture(chunks)
+        self.assertEqual(raw, b"".join(chunk for _, chunk in chunks))
+        self.assertEqual(result["measurement_status"], "interrupted")
+        self.assertEqual(result["failure_reason"], "unexpected_session_restart")
+        self.assertEqual(len(result["session_events"]), 2)
+        self.assertEqual(result["measurement_end_offset"],
+                         result["session_events"][1]["frame_offset"])
+
+    def test_bounded_frame_completion_and_partial_boundary(self):
+        frame = sample_frame(2, 2, 10000, 10001, 10002, 10003,
+                             FLAG_ATTEMPTED | FLAG_ZERO_VALID | FLAG_MEASUREMENT_VALID)
+        prefix = [(0.001, session_frame()), (0.003, zero_frame())]
+        chunks = prefix + [(0.012, frame[:13]), (0.015, frame[13:])]
+        result, raw, _ = run_capture(chunks)
+        self.assertEqual(raw, b"".join(chunk for _, chunk in chunks))
+        self.assertEqual(result["boundary_completion"], "frame_boundary")
+        self.assertEqual(result["measurement_end_offset"], len(raw))
+        result, raw, _ = run_capture(prefix + [(0.012, frame[:13])])
+        self.assertEqual(result["boundary_completion"], "partial_frame_timeout")
+        self.assertEqual(raw[result["measurement_end_offset"]:], frame[:13])
+
+    def test_no_zero_mode_starts_after_session(self):
+        session = session_frame()
+        result, _, connection = run_capture([(0.001, session)], zero=False)
+        self.assertEqual(result["measurement_start_offset"], len(session))
+        self.assertEqual(result["zero_confirmation"], "not_requested")
+        self.assertEqual(connection.sent, [])
+
+    def test_measurement_starts_after_entire_confirmation_chunk(self):
+        extra = sample_frame(2, 2, 10000, 10001, 10002, 10003,
+                             FLAG_ATTEMPTED | FLAG_ZERO_VALID | FLAG_MEASUREMENT_VALID)
+        chunks = [(0.001, session_frame()), (0.003, zero_frame() + extra[:10]),
+                  (0.004, extra[10:])]
+        result, raw, _ = run_capture(chunks)
+        self.assertEqual(result["measurement_start_offset"], len(raw))
+        self.assertEqual(result["measurement_start_monotonic_ns"], 4_000_000)
+
+    def test_capture_metadata_v3_report_and_reset_verification(self):
+        for restart in (False, True):
+            with self.subTest(restart=restart), tempfile.TemporaryDirectory() as temp_dir:
+                directory = Path(temp_dir)
+                manifest_path, _ = write_test_manifest(directory)
+                sample = sample_frame(2, 2, 10000, 10001, 10002, 10003,
+                                      FLAG_ATTEMPTED | FLAG_ZERO_VALID | FLAG_MEASUREMENT_VALID)
+                chunks = [(0.001, session_frame()), (0.003, zero_frame()),
+                          (0.005, sample)]
+                if restart:
+                    chunks.append((0.006, session_frame()))
+                result, raw, _ = run_capture(chunks)
+                raw_path = directory / "capture.bin"
+                raw_path.write_bytes(raw)
+                write_capture_sidecar(raw_path, raw, manifest_path)
+                sidecar = raw_path.with_suffix(".bin.capture.json")
+                metadata = json.loads(sidecar.read_text(encoding="utf-8"))
+                metadata.update(result)
+                metadata["capture_metadata_version"] = 3
+                sidecar.write_text(json.dumps(metadata), encoding="utf-8")
+                report = decode_file(raw_path, directory / "derived.csv", directory / "report.json")
+                self.assertEqual(report["provenance"]["verified"], not restart)
+                self.assertEqual(report["measurement_integrity"]["sample_records"], 1)
+                if restart:
+                    self.assertIn("capture_failed_or_session_transition", report["provenance"]["issues"])
+                    self.assertEqual(report["measurement_integrity"]["status"], "capture_interrupted")
+                self.assertEqual(raw_path.read_bytes(), raw)
+                self.assertIn("capture_phase", (directory / "derived.csv").read_text(encoding="utf-8"))
+
+    def test_partial_tail_is_outside_measurement_integrity(self):
+        sample = sample_frame(2, 2, 10000, 10001, 10002, 10003,
+                              FLAG_ATTEMPTED | FLAG_ZERO_VALID | FLAG_MEASUREMENT_VALID)
+        result, raw, _ = run_capture([(0.001, session_frame()), (0.003, zero_frame()),
+                                      (0.012, sample[:13])])
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = Path(temp_dir)
+            manifest_path, _ = write_test_manifest(directory)
+            raw_path = directory / "capture.bin"
+            raw_path.write_bytes(raw)
+            write_capture_sidecar(raw_path, raw, manifest_path)
+            sidecar = raw_path.with_suffix(".bin.capture.json")
+            metadata = json.loads(sidecar.read_text(encoding="utf-8"))
+            metadata.update(result)
+            metadata["capture_metadata_version"] = 3
+            sidecar.write_text(json.dumps(metadata), encoding="utf-8")
+            report = decode_file(raw_path, directory / "derived.csv", directory / "report.json")
+            self.assertEqual(report["measurement_integrity"]["issues"], [])
+            self.assertEqual(report["measurement_integrity"]["boundary_bytes"], 13)
+            self.assertIn("truncated_frame", [issue["kind"] for issue in report["issues"]])
+
+
 class DecodeCaptureTests(unittest.TestCase):
     def test_build_identifier_is_versioned_and_repeatable(self):
         first = firmware_build_id(b"canonical build identity")
@@ -101,35 +340,6 @@ class DecodeCaptureTests(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(len(first), 16)
         self.assertTrue(first.startswith("D1"))
-
-    def test_capture_copy_preserves_bytes_and_records_host_chunks(self):
-        class FakeSerial:
-            def __init__(self):
-                self.pending = [b"\xA5\x5A\x01", b"\x02\x00"]
-
-            @property
-            def in_waiting(self):
-                return len(self.pending[0]) if self.pending else 0
-
-            def read(self, size):
-                return self.pending.pop(0) if self.pending else b""
-
-            def write(self, data):
-                self.sent = data
-                return len(data)
-
-        output = io.BytesIO()
-        connection = FakeSerial()
-        count, first_ns, last_ns, chunks, zero_sent = _copy_serial_stream(
-            connection, output, 0.002, True
-        )
-        self.assertEqual(output.getvalue(), b"\xA5\x5A\x01\x02\x00")
-        self.assertEqual(count, 5)
-        self.assertGreater(first_ns, 0)
-        self.assertGreaterEqual(last_ns, first_ns)
-        self.assertEqual([chunk["offset"] for chunk in chunks], [0, 3])
-        self.assertTrue(zero_sent)
-        self.assertEqual(connection.sent, b"ZERO")
 
     def test_valid_frame_and_timestamp_rollover(self):
         data = b"".join([
@@ -371,6 +581,44 @@ class DecodeCaptureTests(unittest.TestCase):
             )
             self.assertIn(
                 "manifest_bin_sha256_mismatch",
+                report["provenance"]["issues"],
+            )
+            self.assertFalse(report["provenance"]["verified"])
+
+    def test_inconsistent_build_identity_is_unverified(self):
+        raw_bytes = session_frame()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = Path(temp_dir)
+            raw_path = directory / "capture.bin"
+            raw_path.write_bytes(raw_bytes)
+            manifest_path, _ = write_test_manifest(directory)
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["identity_fingerprint_sha256"] = "0" * 64
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            write_capture_sidecar(raw_path, raw_bytes, manifest_path)
+            report = decode_file(
+                raw_path, directory / "derived.csv", directory / "report.json"
+            )
+            self.assertIn(
+                "manifest_identity_fingerprint_mismatch",
+                report["provenance"]["issues"],
+            )
+            self.assertFalse(report["provenance"]["verified"])
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = Path(temp_dir)
+            raw_path = directory / "capture.bin"
+            raw_path.write_bytes(raw_bytes)
+            manifest_path, _ = write_test_manifest(directory)
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["firmware_build_id"] = OTHER_BUILD_ID
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            write_capture_sidecar(raw_path, raw_bytes, manifest_path)
+            report = decode_file(
+                raw_path, directory / "derived.csv", directory / "report.json"
+            )
+            self.assertIn(
+                "manifest_firmware_id_identity_mismatch",
                 report["provenance"]["issues"],
             )
             self.assertFalse(report["provenance"]["verified"])

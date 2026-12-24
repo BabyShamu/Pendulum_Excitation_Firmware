@@ -1,0 +1,31 @@
+
+Elf file type is EXEC (Executable file)
+Entry point 0x8005151
+There are 4 program headers, starting at offset 52
+
+Program Headers:
+  Type           Offset   VirtAddr   PhysAddr   FileSiz MemSiz  Flg Align
+  LOAD           0x001000 0x08000000 0x08000000 0x0c668 0x0c668 RWE 0x1000
+  LOAD           0x00e000 0x20000000 0x0800c668 0x0005c 0x0005c RW  0x1000
+  LOAD           0x000060 0x20000060 0x0800c6c4 0x00000 0x00268 RW  0x1000
+  LOAD           0x0002c8 0x200002c8 0x0800c6c4 0x00000 0x00600 RW  0x1000
+
+ Section to Segment mapping:
+  Segment Sections...
+   00     .isr_vector .text .rodata .init_array .fini_array 
+   01     .data 
+   02     .bss 
+   03     ._user_heap_stack 
+Attribute Section: aeabi
+File Attributes
+  Tag_CPU_name: "7E-M"
+  Tag_CPU_arch: v7E-M
+  Tag_CPU_arch_profile: Microcontroller
+  Tag_THUMB_ISA_use: Thumb-2
+  Tag_ABI_PCS_wchar_t: 4
+  Tag_ABI_FP_denormal: Needed
+  Tag_ABI_FP_exceptions: Needed
+  Tag_ABI_FP_number_model: IEEE 754
+  Tag_ABI_align_needed: 8-byte
+  Tag_ABI_enum_size: small
+  Tag_CPU_unaligned_access: v6

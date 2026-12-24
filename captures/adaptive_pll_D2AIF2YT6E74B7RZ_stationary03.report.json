@@ -1,0 +1,78 @@
+{
+  "all_sample_outputs_finite": true,
+  "capture": "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\captures\\adaptive_pll_D2AIF2YT6E74B7RZ_stationary03.bin",
+  "issues": [
+    {
+      "kind": "unsynchronized_bytes",
+      "length": 8,
+      "offset": 0
+    },
+    {
+      "kind": "unsynchronized_bytes",
+      "length": 1,
+      "offset": 26636
+    }
+  ],
+  "measurement_integrity": {
+    "issues": [],
+    "limitation": "Cumulative statistics do not cover the interval after the last statistics frame; missing trailing frames may be undetectable.",
+    "malformed_offsets": [],
+    "reported_cumulative_counters_max": {
+      "event_drops": 0,
+      "event_suppressed": 0,
+      "missed_slots": 0,
+      "uart_dropped_bytes": 0,
+      "uart_dropped_frames": 0,
+      "uart_errors": 0
+    },
+    "sequence": {
+      "attempt_discontinuities": 0,
+      "attempt_discontinuity_offsets": [],
+      "schedule_discontinuities": 0,
+      "schedule_discontinuity_offsets": []
+    },
+    "statistics_frames": 33,
+    "status": "no_detected_loss"
+  },
+  "provenance": {
+    "attestation_note": "Firmware-reported identifiers are self-reported metadata, not cryptographic attestation of the executing image.",
+    "build_manifest": {
+      "firmware_build_id": "D2AIF2YT6E74B7RZ",
+      "issues": [],
+      "manifest_version": 1,
+      "path": "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\diagnostics\\adaptive_pll_passive\\.pio\\build\\nucleo_g474re_adaptive_pll_passive\\firmware.build-manifest.json",
+      "sha256": "b734f14a7ecab8278796fd9177263d1334dfddf821583cbdbaf98f13317c3cf8",
+      "valid": true
+    },
+    "expected_firmware_id": "D2AIF2YT6E74B7RZ",
+    "issues": [],
+    "observed_session_firmware_ids": [
+      "D2AIF2YT6E74B7RZ"
+    ],
+    "raw_capture_sha256": "183f01a1a36191ccfa5791f1a5a107be58d1e6f05992661007920d17ee05c138",
+    "status": "verified",
+    "verified": true
+  },
+  "raw_bytes": 283262,
+  "raw_capture_sha256": "183f01a1a36191ccfa5791f1a5a107be58d1e6f05992661007920d17ee05c138",
+  "sample_count": 6628,
+  "sequence_integrity": {
+    "attempt_discontinuities": 0,
+    "attempt_discontinuity_offsets": [],
+    "schedule_discontinuities": 0,
+    "schedule_discontinuity_offsets": []
+  },
+  "session_firmware_ids": [
+    "D2AIF2YT6E74B7RZ"
+  ],
+  "timing_rejected_samples": 36,
+  "trailing_bytes": 0,
+  "valid_frame_counts": {
+    "1": 1,
+    "2": 6628,
+    "3": 33,
+    "4": 21
+  },
+  "valid_measurement_samples": 6627,
+  "valid_pll_samples": 0
+}

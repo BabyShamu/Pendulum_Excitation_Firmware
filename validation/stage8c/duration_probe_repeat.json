@@ -1,0 +1,285 @@
+{
+  "description": "First 12000 samples of existing benchmark workload, unpaced on host",
+  "sample_period_s": 0.005,
+  "milestones": {
+    "3000": {
+      "seconds": 15.0,
+      "counts": {
+        "high": {
+          "valid": 2818,
+          "limited": 460,
+          "fallback_false": 0,
+          "lp3": 1000,
+          "lp5": 2000,
+          "regulator_enabled": 1200,
+          "pll_invalid_samples": 182
+        },
+        "mixed": {
+          "valid": 2818,
+          "limited": 460,
+          "fallback_false": 0,
+          "lp3": 1000,
+          "lp5": 2000,
+          "regulator_enabled": 1200,
+          "pll_invalid_samples": 182
+        }
+      },
+      "max_abs_mixed_minus_high": {
+        "phase": {
+          "absolute": 0.00010260009786122737,
+          "sample": 2566
+        },
+        "frequency": {
+          "absolute": 0.0005414009100634942,
+          "sample": 2999
+        },
+        "amplitude": {
+          "absolute": 8.845329297790805e-06,
+          "sample": 2594
+        },
+        "raw": {
+          "absolute": 1.639636542614736e-06,
+          "sample": 2531
+        },
+        "command": {
+          "absolute": 0.0022269162348207416,
+          "sample": 2596
+        },
+        "lambda_": {
+          "absolute": 0.002519328147172928,
+          "sample": 2595
+        }
+      },
+      "final_outputs": {
+        "high": {
+          "phase": 77.97400000000002,
+          "frequency": 5.20000000000064,
+          "valid": 1.0,
+          "amplitude": 0.5999999999999889,
+          "scaling": 0.98037096369252,
+          "rho": 1.0,
+          "raw": 0.006463222131851517,
+          "command": 6.463222131851517,
+          "lambda_": 1.0,
+          "fallback": 1.0,
+          "stop": 0.0
+        },
+        "mixed": {
+          "phase": 77.9739990234375,
+          "frequency": 5.199458599090576,
+          "valid": 1.0,
+          "amplitude": 0.6000047326087952,
+          "scaling": 0.9803725481033325,
+          "rho": 1.0,
+          "raw": 0.00646331999450922,
+          "command": 6.46331999450922,
+          "lambda_": 1.0,
+          "fallback": 1.0,
+          "stop": 0.0
+        }
+      }
+    },
+    "6000": {
+      "seconds": 30.0,
+      "counts": {
+        "high": {
+          "valid": 5818,
+          "limited": 873,
+          "fallback_false": 0,
+          "lp3": 2000,
+          "lp5": 4000,
+          "regulator_enabled": 3000,
+          "pll_invalid_samples": 182
+        },
+        "mixed": {
+          "valid": 5818,
+          "limited": 873,
+          "fallback_false": 0,
+          "lp3": 2000,
+          "lp5": 4000,
+          "regulator_enabled": 3000,
+          "pll_invalid_samples": 182
+        }
+      },
+      "max_abs_mixed_minus_high": {
+        "phase": {
+          "absolute": 0.00016064453083686203,
+          "sample": 5102
+        },
+        "frequency": {
+          "absolute": 0.0013014793388697043,
+          "sample": 5963
+        },
+        "amplitude": {
+          "absolute": 1.289844507079696e-05,
+          "sample": 5132
+        },
+        "raw": {
+          "absolute": 2.6304956027803795e-06,
+          "sample": 5066
+        },
+        "command": {
+          "absolute": 0.004152542412836802,
+          "sample": 5073
+        },
+        "lambda_": {
+          "absolute": 0.0030072107911109924,
+          "sample": 5072
+        }
+      },
+      "final_outputs": {
+        "high": {
+          "phase": 155.974,
+          "frequency": 5.199999999999269,
+          "valid": 1.0,
+          "amplitude": 0.6000000000000119,
+          "scaling": 0.9806574734457495,
+          "rho": 0.0,
+          "raw": 0.0,
+          "command": 0.0,
+          "lambda_": 1.0,
+          "fallback": 1.0,
+          "stop": 0.0
+        },
+        "mixed": {
+          "phase": 155.9739990234375,
+          "frequency": 5.198702812194824,
+          "valid": 1.0,
+          "amplitude": 0.600003182888031,
+          "scaling": 0.980663537979126,
+          "rho": 0.0,
+          "raw": 0.0,
+          "command": 0.0,
+          "lambda_": 1.0,
+          "fallback": 1.0,
+          "stop": 0.0
+        }
+      }
+    },
+    "12000": {
+      "seconds": 60.0,
+      "counts": {
+        "high": {
+          "valid": 11818,
+          "limited": 1803,
+          "fallback_false": 0,
+          "lp3": 6000,
+          "lp5": 6000,
+          "regulator_enabled": 6000,
+          "pll_invalid_samples": 182
+        },
+        "mixed": {
+          "valid": 11818,
+          "limited": 1803,
+          "fallback_false": 0,
+          "lp3": 6000,
+          "lp5": 6000,
+          "regulator_enabled": 6000,
+          "pll_invalid_samples": 182
+        }
+      },
+      "max_abs_mixed_minus_high": {
+        "phase": {
+          "absolute": 0.00021704101538944087,
+          "sample": 10066
+        },
+        "frequency": {
+          "absolute": 0.002802085872944282,
+          "sample": 11640
+        },
+        "amplitude": {
+          "absolute": 2.2375583578870817e-05,
+          "sample": 10089
+        },
+        "raw": {
+          "absolute": 3.187723576590553e-06,
+          "sample": 11294
+        },
+        "command": {
+          "absolute": 0.006296857282999557,
+          "sample": 10027
+        },
+        "lambda_": {
+          "absolute": 0.006369840353727341,
+          "sample": 10026
+        }
+      },
+      "final_outputs": {
+        "high": {
+          "phase": 311.97400000000005,
+          "frequency": 5.199999999996481,
+          "valid": 1.0,
+          "amplitude": 0.6000000000000179,
+          "scaling": 0.9803709636925321,
+          "rho": 0.0,
+          "raw": -0.0,
+          "command": -0.0,
+          "lambda_": 1.0,
+          "fallback": 1.0,
+          "stop": 0.0
+        },
+        "mixed": {
+          "phase": 311.9739990234375,
+          "frequency": 5.197211265563965,
+          "valid": 1.0,
+          "amplitude": 0.6000038981437683,
+          "scaling": 0.9803793430328369,
+          "rho": 0.0,
+          "raw": -0.0,
+          "command": -0.0,
+          "lambda_": 1.0,
+          "fallback": 1.0,
+          "stop": 0.0
+        }
+      }
+    }
+  },
+  "reset_and_invalid": {
+    "high": {
+      "nonfinite_input_status": 2,
+      "nonfinite_state_unchanged": true,
+      "retained_state_valid_at_restart_without_reset": true,
+      "reset_replayed_samples_identically": 250
+    },
+    "mixed": {
+      "nonfinite_input_status": 2,
+      "nonfinite_state_unchanged": true,
+      "retained_state_valid_at_restart_without_reset": true,
+      "reset_replayed_samples_identically": 250
+    }
+  },
+  "limitations": [
+    "Host outputs are not ARM target expectations or tolerance-qualified.",
+    "C execution uses a host compiler and host math; angle generation uses Python math.",
+    "Each successful pipeline call invokes eight modules by source inspection, not dynamic branch coverage.",
+    "The integrated pipeline fixes regulator Ki at zero.",
+    "A finite observation is not a bound or physical validation."
+  ],
+  "source_sha256": {
+    "evaluate.py": "35f3237234bf8ec29ca4aa7e5adcab8e971328f4716b748d226147cd14252508",
+    "experimental_precision.py": "3ca583563439b46d47d261e842d57de87b1ead757d874859e5d662b10e0167c6",
+    "finalize_manifest.py": "89325593046ab81fcce532b9ecabd9005cd513b84956d743806e189bb02d084f",
+    "governor_conservatism.py": "90e6ff6d4a0eb61916e3a87e1076b97766415621f85ef0c38ab8217fc02d6879",
+    "lifecycle_probe.c": "e78d14f47cc2e4cb7b431361d5876d5f11d99a43fbd359c9872e67368bed3f41",
+    "make_archived_case.py": "fe302531caed8367498d0a611fb2c537fc3d5482100a33091229c71870e821af",
+    "make_passive_case.py": "f75bcf09184d697edea783780a79c41accadf75a19615fafc2bc228453c30e91",
+    "make_synthetic_case.py": "26e7f39a979b5f1c47fc1ca1ba6f34f107e27d4e1afea0e8118831c12c5408f1",
+    "offline_pipeline.c": "77871a2de9044676b11c56cde75089b8b93da4b84162926f5bb8939dcee39740",
+    "offline_pipeline.h": "f733c24f8f7e54f3e52dccb23d11d87203bc4005fea3ce618e8c06106ecec00d",
+    "phase_lifetime.py": "1b00e88441b689a06939a04e49bb18a181b45e978747891301b4554ee516aa4f",
+    "plot_diagnostics.py": "7a8756d7fcfe82a037ae76cf4da9c0d3345eedc8fd2c6abc2bb8edcee318528e",
+    "plot_lifecycle.py": "da89ca64901bba606dcbe351ad3f48393218c26448fed10e1ba10720e8259e81",
+    "plot_replay.py": "92479c25727838e4d192e937373017e5878ffe70c851afb2034623e3ac802012",
+    "probe_pll.m": "2d46f3bc8ae7df0b1b8e1542a0861729295abb642f1197b9231f7c54c5dd9895",
+    "probe_pll.py": "269ee26b824ff85999f136fb89fe181280994eb3b5df170f140f13aaab87619f",
+    "reference_pipeline.m": "f59ea78b92bad145ef34f4f0de2f8efdf13c595c100355c1dc1ccc4cfa7679cb",
+    "run_lifecycle_probe.py": "904f919ff46d9afa44accc11f573926aa82de4cd7dc3a3d19955b3f9202380df",
+    "run_reference_pipeline.py": "328edc6e9c1d56f5b1fea86d39535dade5e84eacdd29ec66a153d9f84aea92e1",
+    "scaling_conservatism.py": "a96f7c3ec2004758cdef3acf1f2ae37ed57c62639c49104dd2f96314c6e8e3df",
+    "test_experimental_precision.py": "5b9c7c883317db44867881dccce5cc6a81fec1c066fbb3550dcfca1be5333d20",
+    "test_pipeline.py": "e65d0f9776beee28cf09fac020a73774bd344ac17a06ab7ffc7a62246e00184a",
+    "timing_audit.m": "6e1e6112221f70f12078c22a9c326aa98eb47dbdfb958729ff853d398d26b99b",
+    "timing_isolated.m": "529a61d75d4136e3fe5e6c0c0a8d76d1c52b6a294d109d5768ad677917d92646"
+  },
+  "probe_sha256": "39771ec4f8348063d48528f118f54caf1a1ede234dbc0c2e42250c44dd036dd6"
+}

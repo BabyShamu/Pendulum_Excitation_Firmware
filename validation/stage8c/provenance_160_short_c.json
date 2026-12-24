@@ -1,0 +1,34 @@
+{
+  "status": "disconnected; separate target approval required",
+  "build_identity": "c3703b90e16ec02c",
+  "verified_160_artifacts": 12,
+  "verified_170_short_artifacts": 12,
+  "verified_170_fault_artifacts": 106,
+  "verified_parent_sources": 30,
+  "files_excluding_self": {
+    "validation\\stage8c\\build160_short_c\\manifest.json": {
+      "bytes": 10749,
+      "sha256": "cf1e151b8d8b2ce880d5fc82693eb425f57c6b8c91066b0495304c7152f4b2b8"
+    },
+    "validation\\stage8c\\CANDIDATE_C_160_READINESS.md": {
+      "bytes": 6762,
+      "sha256": "60e0cc53a13c4130b77d51bfe53ff0d9bf26cd43f01e5ed92eba7b9e090990b7"
+    },
+    "validation\\stage8c\\build160_short_c.py": {
+      "bytes": 6675,
+      "sha256": "8bbb4b9e325580294456a61e91a1e17fbdcf40b24372b5fb4b5a1cf476b3e98b"
+    },
+    "validation\\stage8c\\test_160_short_c.py": {
+      "bytes": 3768,
+      "sha256": "60bb90d440b69980c883cb83b0a948a3e85c72a70ce7dceb151ff277606461d2"
+    },
+    "validation\\stage8c\\verify_short_c.py": {
+      "bytes": 5768,
+      "sha256": "95131ebd50331cfc9c012c0ded5855af0275049178c4590f7419e93f43c5b243"
+    },
+    "validation\\stage8c\\proposed_short_c_tolerances.json": {
+      "bytes": 308,
+      "sha256": "453056677aa5387c136fb24eb8daad25661b5c4a2c6a5873a2f1a61204998afc"
+    }
+  }
+}

@@ -1,0 +1,91 @@
+{
+  "all_sample_outputs_finite": true,
+  "capture": "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\captures\\adaptive_pll_D2PUEW3XZXYOE5B7_dynamic02.bin",
+  "issues": [
+    {
+      "kind": "unsynchronized_bytes",
+      "length": 13,
+      "offset": 0
+    }
+  ],
+  "measurement_integrity": {
+    "boundary_note": "Byte offsets are host receipt boundaries, not exact MCU measurement times; frames crossing an end boundary are conservatively included.",
+    "invalid_sensor_samples": 0,
+    "issues": [],
+    "limitation": "Cumulative statistics do not cover the interval after the last statistics frame; missing trailing frames may be undetectable.",
+    "malformed_offsets": [],
+    "measurement_end_raw_offset": 283860,
+    "measurement_start_raw_offset": 28062,
+    "reported_cumulative_counters_max": {
+      "event_drops": 0,
+      "event_suppressed": 0,
+      "missed_slots": 0,
+      "uart_dropped_bytes": 0,
+      "uart_dropped_frames": 0,
+      "uart_errors": 0
+    },
+    "sample_count": 5999,
+    "sequence": {
+      "attempt_discontinuities": 0,
+      "attempt_discontinuity_offsets": [],
+      "schedule_discontinuities": 0,
+      "schedule_discontinuity_offsets": []
+    },
+    "statistics_frames": 30,
+    "status": "no_detected_loss",
+    "timing_rejected_samples": 0
+  },
+  "provenance": {
+    "attestation_note": "Firmware-reported identifiers are self-reported metadata, not cryptographic attestation of the executing image.",
+    "build_manifest": {
+      "firmware_build_id": "D2PUEW3XZXYOE5B7",
+      "issues": [],
+      "manifest_version": 1,
+      "path": "C:\\Users\\Lior\\Documents\\Education\\Studies\\Masters\\Thesis\\8- Code\\Pendulum_Excitation_Firmware\\diagnostics\\adaptive_pll_passive\\.pio\\build\\nucleo_g474re_adaptive_pll_passive\\firmware.build-manifest.json",
+      "sha256": "6991f07e84a27a43a89bf7114c347ce70593598223c0d5a17d2c64c13c96f0ab",
+      "valid": true
+    },
+    "expected_firmware_id": "D2PUEW3XZXYOE5B7",
+    "issues": [],
+    "observed_session_firmware_ids": [
+      "D2PUEW3XZXYOE5B7"
+    ],
+    "raw_capture_sha256": "3978a4ddfc7b67a7feaa8754c2e988490f91f47e4e659dc5f8fbcb9ef74beb38",
+    "status": "verified",
+    "verified": true
+  },
+  "raw_bytes": 283902,
+  "raw_capture_sha256": "3978a4ddfc7b67a7feaa8754c2e988490f91f47e4e659dc5f8fbcb9ef74beb38",
+  "sample_count": 6656,
+  "sequence_integrity": {
+    "attempt_discontinuities": 0,
+    "attempt_discontinuity_offsets": [],
+    "schedule_discontinuities": 0,
+    "schedule_discontinuity_offsets": []
+  },
+  "session_firmware_ids": [
+    "D2PUEW3XZXYOE5B7"
+  ],
+  "timing_rejected_samples": 0,
+  "trailing_bytes": 0,
+  "valid_frame_counts": {
+    "1": 1,
+    "2": 6656,
+    "3": 33,
+    "4": 3
+  },
+  "valid_measurement_samples": 6655,
+  "valid_pll_samples": 5458,
+  "verified": false,
+  "whole_capture_integrity": {
+    "issues": [
+      {
+        "kind": "unsynchronized_bytes",
+        "length": 13,
+        "offset": 0
+      }
+    ],
+    "status": "issues_detected",
+    "trailing_bytes": 0
+  }
+}

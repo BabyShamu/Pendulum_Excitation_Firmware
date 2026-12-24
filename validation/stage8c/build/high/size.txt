@@ -1,0 +1,25 @@
+C:\Users\Lior\Documents\Education\Studies\Masters\Thesis\8- Code\Pendulum_Excitation_Firmware\validation\stage8c\build\high\benchmark.elf  :
+section              size        addr
+.isr_vector           472   134217728
+.text               29104   134218200
+.rodata             16888   134247304
+.ARM.extab              0   134264192
+.ARM                    0   134264192
+.preinit_array          0   134264192
+.init_array             4   134264192
+.fini_array             4   134264196
+.data                 104   536870912
+.bss                  616   536871016
+._user_heap_stack    1536   536871632
+.ARM.attributes        42           0
+.comment               57           0
+.debug_line          1106           0
+.debug_line_str       276           0
+.debug_info           641           0
+.debug_abbrev         200           0
+.debug_aranges        160           0
+.debug_str            736           0
+.debug_frame          516           0
+Total               52462
+
+

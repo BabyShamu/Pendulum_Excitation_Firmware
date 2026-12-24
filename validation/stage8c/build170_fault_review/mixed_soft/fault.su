@@ -1,0 +1,5 @@
+C:\Users\Lior\Documents\Education\Studies\Masters\Thesis\8- Code\Pendulum_Excitation_Firmware\diagnostics\adaptive_fourier_benchmark\v170_fault\fault.c:12:13:fault_report	16	static
+C:\Users\Lior\Documents\Education\Studies\Masters\Thesis\8- Code\Pendulum_Excitation_Firmware\diagnostics\adaptive_fourier_benchmark\v170_fault\fault.c:50:1:HardFault_Handler	0	static
+C:\Users\Lior\Documents\Education\Studies\Masters\Thesis\8- Code\Pendulum_Excitation_Firmware\diagnostics\adaptive_fourier_benchmark\v170_fault\fault.c:51:1:MemManage_Handler	0	static
+C:\Users\Lior\Documents\Education\Studies\Masters\Thesis\8- Code\Pendulum_Excitation_Firmware\diagnostics\adaptive_fourier_benchmark\v170_fault\fault.c:52:1:BusFault_Handler	0	static
+C:\Users\Lior\Documents\Education\Studies\Masters\Thesis\8- Code\Pendulum_Excitation_Firmware\diagnostics\adaptive_fourier_benchmark\v170_fault\fault.c:53:1:UsageFault_Handler	0	static

@@ -1,0 +1,95 @@
+{
+  "counts": {
+    "rows": 10204,
+    "candidate_accepted": 9548,
+    "original_gate_mismatches": 3,
+    "narrowed_branch_mismatches": 1,
+    "positive_gain_original": 3909,
+    "positive_gain_narrowed": 3185
+  },
+  "residuals_by_constraint": {
+    "original": [
+      {
+        "positive_count": 0,
+        "positive_above_1e-15": 0,
+        "maximum": 0.0,
+        "origin": null,
+        "source_row": null
+      },
+      {
+        "positive_count": 405,
+        "positive_above_1e-15": 405,
+        "maximum": 4.139581637196965e-08,
+        "origin": 0,
+        "source_row": 1075
+      },
+      {
+        "positive_count": 1676,
+        "positive_above_1e-15": 1676,
+        "maximum": 2.0660211510342696e-09,
+        "origin": 0,
+        "source_row": 1494
+      },
+      {
+        "positive_count": 1829,
+        "positive_above_1e-15": 1829,
+        "maximum": 4.838860314659854e-07,
+        "origin": 0,
+        "source_row": 1166
+      }
+    ],
+    "narrowed": [
+      {
+        "positive_count": 0,
+        "positive_above_1e-15": 0,
+        "maximum": 0.0,
+        "origin": null,
+        "source_row": null
+      },
+      {
+        "positive_count": 415,
+        "positive_above_1e-15": 415,
+        "maximum": 3.835520336059606e-08,
+        "origin": 0,
+        "source_row": 1075
+      },
+      {
+        "positive_count": 1331,
+        "positive_above_1e-15": 1331,
+        "maximum": 2.014432729999238e-09,
+        "origin": 0,
+        "source_row": 1494
+      },
+      {
+        "positive_count": 1439,
+        "positive_above_1e-15": 1439,
+        "maximum": 3.987725822884869e-07,
+        "origin": 0,
+        "source_row": 1166
+      }
+    ]
+  },
+  "fixture_sha256": "c1e8c0e75a354187e1a7690f1d5d048eaabec1c385d2322035898cf2c82d8ed9",
+  "source_sha256": {
+    "evaluate.py": "35f3237234bf8ec29ca4aa7e5adcab8e971328f4716b748d226147cd14252508",
+    "experimental_precision.py": "3ca583563439b46d47d261e842d57de87b1ead757d874859e5d662b10e0167c6",
+    "make_archived_case.py": "fe302531caed8367498d0a611fb2c537fc3d5482100a33091229c71870e821af",
+    "make_passive_case.py": "f75bcf09184d697edea783780a79c41accadf75a19615fafc2bc228453c30e91",
+    "make_synthetic_case.py": "26e7f39a979b5f1c47fc1ca1ba6f34f107e27d4e1afea0e8118831c12c5408f1",
+    "offline_pipeline.c": "77871a2de9044676b11c56cde75089b8b93da4b84162926f5bb8939dcee39740",
+    "offline_pipeline.h": "f733c24f8f7e54f3e52dccb23d11d87203bc4005fea3ce618e8c06106ecec00d",
+    "phase_lifetime.py": "1b00e88441b689a06939a04e49bb18a181b45e978747891301b4554ee516aa4f",
+    "plot_replay.py": "92479c25727838e4d192e937373017e5878ffe70c851afb2034623e3ac802012",
+    "probe_pll.m": "2d46f3bc8ae7df0b1b8e1542a0861729295abb642f1197b9231f7c54c5dd9895",
+    "probe_pll.py": "269ee26b824ff85999f136fb89fe181280994eb3b5df170f140f13aaab87619f",
+    "reference_pipeline.m": "f59ea78b92bad145ef34f4f0de2f8efdf13c595c100355c1dc1ccc4cfa7679cb",
+    "run_reference_pipeline.py": "328edc6e9c1d56f5b1fea86d39535dade5e84eacdd29ec66a153d9f84aea92e1",
+    "scaling_conservatism.py": "a96f7c3ec2004758cdef3acf1f2ae37ed57c62639c49104dd2f96314c6e8e3df",
+    "test_experimental_precision.py": "5b9c7c883317db44867881dccce5cc6a81fec1c066fbb3550dcfca1be5333d20",
+    "test_pipeline.py": "e65d0f9776beee28cf09fac020a73774bd344ac17a06ab7ffc7a62246e00184a",
+    "timing_audit.m": "6e1e6112221f70f12078c22a9c326aa98eb47dbdfb958729ff853d398d26b99b",
+    "timing_isolated.m": "529a61d75d4136e3fe5e6c0c0a8d76d1c52b6a294d109d5768ad677917d92646"
+  },
+  "output_sha256": "8f6f15393cc3f120c00f4c1cff8e3d2b106000758a5992208e5ecf58379f0f21",
+  "note": "Positive residual means candidate gain times the recorded chart bound exceeds its margin times recorded limit; it does not prove a physical limit was exceeded."
+}

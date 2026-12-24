@@ -423,6 +423,72 @@ def decode_file(
         report["provenance"]["issues"].append(capture_metadata_issue)
         report["provenance"]["verified"] = False
         report["provenance"]["status"] = "unverified"
+    if capture_metadata.get("capture_metadata_version") == 3:
+        start = capture_metadata.get("measurement_start_offset")
+        end = capture_metadata.get("measurement_end_offset")
+        valid_bounds = (
+            isinstance(start, int) and not isinstance(start, bool)
+            and isinstance(end, int) and not isinstance(end, bool)
+            and 0 <= start <= end <= len(raw)
+        )
+        acquisition_issues = []
+        if capture_metadata.get("session_acquisition") != "matched":
+            acquisition_issues.append("session_acquisition_failed")
+        if capture_metadata.get("zero_confirmation") not in ("confirmed", "not_requested"):
+            acquisition_issues.append("zero_confirmation_failed")
+        if capture_metadata.get("measurement_status") != "complete" or not valid_bounds:
+            acquisition_issues.append("measurement_incomplete")
+        if capture_metadata.get("failure_reason") or len(capture_metadata.get("session_events", [])) != 1:
+            acquisition_issues.append("capture_failed_or_session_transition")
+        if acquisition_issues:
+            report["provenance"]["issues"].extend(acquisition_issues)
+            report["provenance"]["verified"] = False
+            report["provenance"]["status"] = "unverified"
+        if valid_bounds:
+            for sample in samples:
+                offset = sample["frame_offset"]
+                sample["capture_phase"] = (
+                    "pre_measurement" if offset < start
+                    else "measurement" if offset < end else "post_measurement"
+                )
+            measurement_samples, measurement_report = decode_bytes(raw[start:end])
+            for issue in measurement_report["issues"]:
+                if "offset" in issue:
+                    issue["offset"] += start
+            report["measurement_integrity"] = {
+                key: measurement_report[key] for key in (
+                    "sample_records", "schedule_sequence_gaps",
+                    "attempt_sequence_gaps", "duplicate_sequences",
+                    "out_of_order_sequences", "issues",
+                )
+            }
+            report["measurement_integrity"]["boundary_completion"] = (
+                capture_metadata.get("boundary_completion")
+            )
+            report["measurement_integrity"]["boundary_bytes"] = len(raw) - end
+            invalid_measurements = sum(
+                not sample["measurement_valid"] for sample in measurement_samples
+            )
+            report["measurement_integrity"]["invalid_measurements"] = invalid_measurements
+            has_issues = bool(measurement_report["issues"]) or any(
+                measurement_report[key] for key in (
+                    "schedule_sequence_gaps", "attempt_sequence_gaps",
+                    "duplicate_sequences", "out_of_order_sequences",
+                )
+            ) or invalid_measurements > 0
+            report["measurement_integrity"]["status"] = (
+                "issues_detected" if has_issues
+                else "capture_interrupted" if capture_metadata.get("measurement_status") != "complete"
+                else "boundary_incomplete" if capture_metadata.get("boundary_completion") == "partial_frame_timeout"
+                else "no_samples" if not measurement_samples
+                else "no_detected_framing_or_sequence_issues"
+            )
+            report["measurement_integrity"]["note"] = (
+                "Boundaries use host chunk receipt and frame offsets; a partial "
+                "terminal frame may have started before the host deadline."
+            )
+        else:
+            report["measurement_integrity"] = None
     if capture_metadata_path.exists():
         report["capture_metadata_file"] = capture_metadata_path.name
         report["capture_metadata"] = {

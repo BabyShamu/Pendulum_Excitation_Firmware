@@ -111,44 +111,204 @@ retransmission or flow control.
 The capture program writes the received bytes unchanged to a new `.bin` file.
 It creates a `.bin.capture.json` sidecar with host capture metadata, UART
 read-chunk receipt timestamps, the expected firmware identifier, the
-associated manifest path and hash, and the raw capture SHA-256. If no expected
-identifier is supplied, the capture utility uses the identifier from the
-associated manifest. The sidecar initially marks provenance as pending until
-the captured session frame can be decoded. The local source/configuration hash
-identifies local files; it does not prove which image is running on a board.
+associated manifest path and hash, the raw capture SHA-256, session and zero
+outcomes, reset events, measurement byte boundaries and host monotonic times.
+If no expected identifier is supplied, the capture utility uses the identifier
+from the associated manifest. A valid matching manifest is required before
+measurement. The sidecar marks a successful capture's provenance as pending
+until decoded. The local source/configuration hash identifies local files; it
+does not prove which image is running on a board.
 The utility uses the existing `pyserial` dependency and does not add or install
 packages.
 
-From the repository root, after separate physical-safety approval:
+From the repository root, only after the separate operator and lab-engineer
+approval and physical-isolation checks below, use a new output name for each
+capture:
 
 ```powershell
-python diagnostics\as5600_passive\host\capture_serial.py COM5 captures\trial.bin --seconds 30 --zero-on-connect --build-manifest diagnostics\as5600_passive\.pio\build\nucleo_g474re_as5600_passive\firmware.build-manifest.json
-python diagnostics\as5600_passive\host\decode_capture.py captures\trial.bin
+python diagnostics\as5600_passive\host\capture_serial.py COM6 captures\stationary_D1EJDQO6OYXLII33_trial02.bin --seconds 30 --zero-on-connect --session-timeout 30 --zero-timeout 5 --completion-timeout 0.1 --expected-firmware-id D1EJDQO6OYXLII33 --build-manifest diagnostics\as5600_passive\.pio\build\nucleo_g474re_as5600_passive\firmware.build-manifest.json
+python diagnostics\as5600_passive\host\decode_capture.py captures\stationary_D1EJDQO6OYXLII33_trial02.bin --expected-firmware-id D1EJDQO6OYXLII33 --build-manifest diagnostics\as5600_passive\.pio\build\nucleo_g474re_as5600_passive\firmware.build-manifest.json
 ```
 
-To pin an independently expected build, also pass
-`--expected-firmware-id <16-character-id>` to capture and/or decode. The
-decoder associates the manifest recorded in the capture sidecar unless an
-explicit `--build-manifest` is provided. It preserves the raw `.bin` and
-sidecar and writes derived CSV/report files even when provenance fails. Its
-exit status is `2` for unverified provenance.
+Confirm `COM6` is the approved port and choose a fresh trial
+filename if that output or any derived output already exists. The capture
+utility refuses to overwrite the raw file or sidecar; the decoder refuses to
+overwrite the CSV or report. Both commands pin the expected candidate ID and
+manifest explicitly. A matching identifier is self-reported by firmware and
+is not cryptographic attestation.
 
-`--zero-on-connect` sends only the diagnostic `ZERO` reference-capture command
-after the first bytes arrive from the diagnostic firmware. Omit it to record
-raw counts while keeping zero invalid. Confirm a `zero_captured` sample in the
-decoded CSV; the host-side write alone does not prove the device accepted it.
-Do not connect this diagnostic to an actuator or release mechanism.
+The host preserves received bytes while waiting for a complete CRC-valid v1
+session frame, checks its ID against the expected ID and validated manifest,
+and only then sends `ZERO` when requested. It waits for a valid
+`zero_captured` sample with a valid matching reference before starting the
+measurement. Timeout, mismatch, interruption, or a later session frame stops
+the capture as unverified. The host does not issue a reset command. It requests
+inactive DTR/RTS before opening, but USB/serial drivers may still pulse control
+lines and reset the board. Omit `--zero-on-connect` to skip requesting a zero
+reference; do not assume the zero state of a running device is invalid.
+
+The session, zero, and completion timeouts are configurable in seconds. A
+positive `--seconds` is the requested measurement interval after the session
+and, if requested, zero confirmation. `--seconds 0` runs until interrupted;
+an interrupted capture is reported as incomplete. Session acquisition and
+calibration data remain in the raw capture, but are marked pre-measurement.
+Host timestamps and byte boundaries are based on serial-read chunk completion,
+not the time a sensor measurement occurred.
 
 The decoder leaves `.bin` and `.bin.capture.json` unchanged and writes:
 
 - `.csv`: decoded sample rows, including raw and unwrapped MCU times, validity,
   classification, sequence status, and host receipt timestamp when available.
+  Version-3 capture sidecars also add `capture_phase` to each sample.
 - `.report.json`: input SHA-256, session/stats metadata, detected CRC/truncation
   issues, sequence gaps, duplicates, out-of-order records, and firmware
   provenance status/reasons.
 
 No missing samples are reconstructed. CSV is derived only; the original binary
 capture is the authoritative received byte stream.
+
+At the measurement deadline, the host waits up to `--completion-timeout` for
+an already-started frame to complete. Any bytes received remain in the raw
+file. If a partial frame remains, the report records `boundary_incomplete` and
+retains the trailing truncation issue; it does not declare that the frame began
+after the deadline. The report's `measurement_integrity` separately evaluates
+frames within the host byte boundaries. It cannot prove that no frames were
+lost before the first or after the last received frame. Earlier protocol-v1
+captures and version-2 sidecars remain readable without invented boundaries.
+
+## Supervised stationary capture checklist
+
+This is a procedure for review, not authorization to perform a measurement.
+Physical measurement requires separate operator approval and lab-engineer
+approval for the specific setup.
+
+### Before connecting
+
+1. Independently verify physical isolation of the motor, latch, and
+   electromagnet, and keep that isolation in place through board startup,
+   serial-port opening/reset, capture, and shutdown. A software stop command,
+   diagnostic firmware boundary, or absence of observed motion is not proof of
+   physical isolation.
+2. Confirm the board is connected only for passive sensor observation and that
+   the pendulum/sensor is stationary and mechanically secure. Stop and follow
+   the lab safety procedure if any unexpected movement or actuator response
+   occurs.
+3. Confirm the candidate manifest is present beside its ELF/BIN and has the
+   firmware ID `D1EJDQO6OYXLII33`. The manifest recorded SHA-256 is
+   `6943b385de11cf3b0e3e6961f850a0795eacb6618c2d52736b966fb5cfefea42`.
+   The capture command pins both this expected ID and the manifest path; this
+   checks provenance records, not the physical image by attestation.
+4. Select a new capture filename. The example above uses `trial02`; use a new
+   trial suffix for every subsequent attempt rather than overwriting evidence.
+
+### Capture and decode
+
+1. Run the capture command above. Keep the approved inhibit in place: opening
+   `COM6` or pressing reset can restart the Nucleo. When the terminal displays
+   `Waiting for session frame`, manually press the STM32 reset button if the
+   session has not arrived, within the configured session timeout. Do not
+   reset again during acquisition.
+2. Confirm the terminal displays `Session acquired: firmware ID
+   D1EJDQO6OYXLII33 matches manifest.`, followed by `ZERO sent`,
+   `Zero calibration confirmed (zero_captured).`, and `Measurement started.`
+   The requested 30 seconds begins at that last message, after zero
+   confirmation and a host frame boundary. A timeout, mismatch, or unexpected
+   reset leaves the capture unverified; preserve its files and stop.
+3. Run the decoder command against that exact `.bin`. It creates the derived
+   `.csv` and `.report.json`; it does not change the `.bin` or its
+   `.capture.json` sidecar.
+4. Preserve all four files together:
+   - `.bin`: original received byte stream.
+   - `.bin.capture.json`: host capture metadata, expected ID, manifest
+     association/hash, raw-stream SHA-256, and receive-chunk timestamps.
+   - `.csv`: derived sample records.
+   - `.report.json`: frame/integrity counters, sequence gaps, session/stats
+     records, provenance result, and raw-stream SHA-256.
+
+### Review evidence
+
+- In `.report.json`, require `provenance.verified` to be `true`,
+  `provenance.status` to be `verified`, and
+  `provenance.expected_firmware_id`,
+  `provenance.observed_session_firmware_ids`, and
+  `provenance.build_manifest.firmware_build_id` to agree with
+  `D1EJDQO6OYXLII33`. Also require `provenance.build_manifest.valid` to be
+  `true`, `provenance.issues` to be empty, and the capture sidecar's raw hash
+  to equal `provenance.raw_capture_sha256` and `report.input_sha256`.
+- Confirm a CSV row has `classification` equal to `zero_captured`,
+  `zero_valid` and `measurement_valid` true, `angle_deg` equal to zero, and
+  matching `raw_count` and `zero_raw_count`. The session's initial zero state
+  is expected to be invalid before this sample. No `zero_captured` row means
+  zero confirmation failed; do not treat the host-side command as an
+  acknowledgement.
+- Review `.report.json` `issues`, `schedule_sequence_gaps`,
+  `attempt_sequence_gaps`, `duplicate_sequences`, and
+  `out_of_order_sequences`, plus the periodic `stats_records` for missed
+  slots, sensor failures, UART-dropped frames/bytes, and UART errors. A
+  provenance exit code of zero only means the provenance checks passed; it
+  does not mean the capture is complete or free of CRC/data-quality issues.
+  Investigate and document every nonzero counter or integrity issue. No
+  jitter or missing-sample acceptance threshold is defined here.
+- Check the capture metadata for `session_acquisition: matched`,
+  `zero_confirmation: confirmed`, `measurement_status: complete`,
+  the requested/actual durations, exactly one session event, and the
+  measurement start/end byte offsets. Review `measurement_integrity` and use
+  only rows marked `capture_phase: measurement` for interval analysis.
+  A `boundary_incomplete` status needs review even when the separate
+  provenance status is verified. Complete boundary handling does not prove
+  absence of undetected loss.
+- The decoder does not produce aggregate jitter or read-duration statistics.
+  Derive and report them from ordered CSV rows with actual read timestamps:
+  actual interval = current read-start minus the preceding read-start;
+  start lateness = read-start minus that row's scheduled time;
+  interval deviation = actual interval minus the nominal 5,000 us; and
+  read duration = read-end minus read-start. Use the unwrapped `*_time_us`
+  columns. Identify intervals spanning missed slots or attempt-index gaps
+  rather than treating them as ordinary consecutive-sample intervals. The
+  timer resolution is 1 us; the raw 32-bit timer wraps about every 71.58
+  minutes. Do not derive timing across duplicate or out-of-order records.
+  `host_rx_monotonic_ns` is a serial-read-chunk completion time, not an
+  individual frame arrival or sensor measurement timestamp.
+- A 30-second recording nominally spans about 6,000 5 ms slots. Compare actual
+  sample records, sequence ranges, missed-slot counters, and capture duration;
+  do not require a fabricated exact 5 ms grid. Do not interpolate, resample, or
+  fill gaps to make the capture appear complete. The fixed-step offline
+  validation harness requires uniform 5 ms inputs, so measured records with
+  timing irregularities or gaps are not direct replay inputs without a
+  separately approved conversion/validation method.
+- Optionally record independent host-side file hashes after decoding:
+
+  ```powershell
+  Get-FileHash -Algorithm SHA256 -Path @(
+      'captures\stationary_D1EJDQO6OYXLII33_trial02.bin',
+      'captures\stationary_D1EJDQO6OYXLII33_trial02.bin.capture.json',
+      'captures\stationary_D1EJDQO6OYXLII33_trial02.csv',
+      'captures\stationary_D1EJDQO6OYXLII33_trial02.report.json'
+  )
+  ```
+
+### Troubleshooting
+
+- **No session or missing data:** Preserve the raw file and sidecar. Check
+  `valid_frames`, `issues`, sequence gaps, the last `stats_records`, and
+  `uart_dropped_frames`/`uart_dropped_bytes`; also compare `bytes_written`,
+  `receive_chunks`, and capture duration in the sidecar. The protocol has no
+  retransmission, and an absent final stats frame cannot certify that no tail
+  data was lost. Do not fill gaps.
+- **Zero remains invalid:** Check that `--zero-on-connect` was used and that
+  the CSV contains `zero_captured`. The request is applied to the next
+  successful, plausible read; I2C failures or plausibility rejections do not
+  capture zero. A missing confirmation requires a new supervised capture or
+  approved troubleshooting, not manual editing of the data.
+- **CRC/frame issues:** Retain the original `.bin`; inspect `.report.json`
+  `issues`, valid-frame count, truncation/resynchronization information, and
+  sequence gaps. CRC failures are not repaired by the decoder. Preserve the
+  capture as unverified/incomplete until reviewed.
+- **Firmware identity/provenance mismatch:** Keep the raw `.bin` and sidecar.
+  Check the observed session IDs against the explicit expected ID and the
+  manifest ID, then check `provenance.issues`, manifest validity, and raw hash
+  agreement. Exit status `2` means provenance is unverified; do not relabel or
+  discard the capture. The raw recording is retained for diagnosis.
 
 ## Firmware identity and build manifest
 
@@ -164,9 +324,11 @@ hashes.
 
 The identifier is computed before linking and excludes final artifact hashes,
 avoiding a circular dependency. The manifest verifies its recorded ELF and
-BIN hashes; a capture report is marked verified only when its expected,
-observed session, and manifest identifiers agree, manifest artifact hashes
-validate, and the recorded raw capture and manifest hashes are consistent.
+BIN hashes and stores the exact canonical build-identity inputs so the
+identifier and fingerprint can be recomputed. A capture report is marked
+verified only when its expected, observed session, and manifest identifiers
+agree, manifest identity and artifact hashes validate, and the recorded raw
+capture and manifest hashes are consistent.
 This is provenance bookkeeping, **not cryptographic attestation**: the
 identifier is self-reported by firmware and does not prove that the physical
 device is running the corresponding image.
@@ -185,12 +347,12 @@ temporary directory and makes no repository or persistent environment
 changes.
 
 The diagnostic firmware was compile-and-link verified without using the shared
-PlatformIO package cache. The build used a temporary PlatformIO core populated
-from copies of already-cached packages/platform files, with those staged
-directories read-only and process-local `PLATFORMIO_CORE_DIR`,
-`PLATFORMIO_PACKAGES_DIR`, and `PLATFORMIO_PLATFORMS_DIR` settings. The cached
-`toolchain-gccarmnoneeabi@1.120301.0` was selected explicitly; no packages were
-installed or replaced.
+PlatformIO package cache. The build used a temporary PlatformIO core and
+temporary writable copies of the already-cached platform/packages, selected
+through process-local `PLATFORMIO_CORE_DIR`, `PLATFORMIO_PACKAGES_DIR`,
+`PLATFORMIO_PLATFORMS_DIR`, and `PLATFORMIO_CACHE_DIR` settings. The cached
+`toolchain-gccarmnoneeabi@1.120301.0` was selected explicitly; no shared
+packages were installed or replaced.
 
 Build command, from the repository root, with those temporary paths set:
 
@@ -199,19 +361,38 @@ python -m platformio run -d diagnostics\as5600_passive -e nucleo_g474re_as5600_p
 ```
 
 The verified environment used PlatformIO Core 6.1.19, ST STM32 platform
-19.6.0, STM32CubeG4 1.6.1, linker scripts 0.2.0, SCons 4.40801.0, and ARM GCC
-12.3.1. The project adds `-std=gnu11 -Wall -Wextra`; the platform release
-configuration uses `-Os`, section garbage collection, nano libc, and nosys
-stubs.
+19.6.0, STM32CubeG4 1.6.1, linker scripts 0.2.0, SCons runtime 4.8.1, and
+ARM GCC 12.3.1 / GNU ld 2.40. The project adds `-std=gnu11 -Wall -Wextra`;
+the platform release configuration uses `-Os`, section garbage collection,
+nano libc, and nosys stubs.
 
 The build produced `firmware.elf`, `firmware.bin`, and `firmware.map` under
-`.pio\build\nucleo_g474re_as5600_passive\`. PlatformIO reported 10,508 bytes
-of flash (2.0%) and 2,436 bytes of static RAM (1.9%). The binary file is
-10,996 bytes; the linker also reserves 1,536 bytes for heap/stack.
+`.pio\build\nucleo_g474re_as5600_passive\`, plus
+`firmware.build-manifest.json`. Firmware ID:
+`D1EJDQO6OYXLII33` (protocol v1). PlatformIO reported 10,508 bytes of flash
+(2.0%) and 2,436 bytes of static RAM (1.9%). The BIN is 10,996 bytes; the MAP
+is 442,491 bytes; the linker also reserves 1,536 bytes for heap/stack.
+
+Final artifact SHA-256 values:
+
+| Artifact | SHA-256 |
+|---|---|
+| `firmware.elf` | `c34bebc73185ec8d2300a217d5c901b36083d79c5828bb47c8367875938c7820` |
+| `firmware.bin` | `dc7f046530233527c34d082c948e73f2b7980399f96c126d4274bd9533961cd2` |
+| `firmware.map` | `0c366693bbeec7566b5ef6688ea6c8c6a4dc3c2a50ce30b069e2b36a4c2707f1` |
+
+The manifest SHA-256 is
+`6943b385de11cf3b0e3e6961f850a0795eacb6618c2d52736b966fb5cfefea42`.
+It records source commit
+`4410439217ed06fbeacb317b12dc42686c7f1046` and a dirty working tree at build
+time (the provenance implementation, build script, tests, and README were
+modified).
 
 Linking succeeded with warnings for the default `_close`, `_lseek`, `_read`,
 and `_write` nosys stubs, plus an ELF load segment marked RWX. These warnings
-were not suppressed. The application source filter and link map contain no
+were not suppressed. The manifest verifies ELF/BIN hashes and records the MAP
+hash; the manifest itself is not signed. The application source filter and link
+map contain no
 production motor, trajectory, latch, magnet, excitation, homing, or release
 code. Only the six diagnostic application translation units are built from
 this project's `src`; STM32 HAL and CMSIS startup/system sources are supplied

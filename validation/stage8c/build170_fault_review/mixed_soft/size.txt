@@ -1,0 +1,27 @@
+C:\Users\Lior\Documents\Education\Studies\Masters\Thesis\8- Code\Pendulum_Excitation_Firmware\validation\stage8c\build170_fault_review\mixed_soft\benchmark.elf  :
+section              size        addr
+.isr_vector           472   134217728
+.text               35268   134218200
+.rodata             17864   134253472
+.ARM.extab              0   134271336
+.ARM                    8   134271336
+.preinit_array          0   134271344
+.init_array             4   134271344
+.fini_array             4   134271348
+.data                  92   536870912
+.bss                 4328   536871008
+._user_heap_stack   16896   536875336
+.ARM.attributes        42           0
+.comment               57           0
+.debug_line          3722           0
+.debug_line_str       309           0
+.debug_info          3217           0
+.debug_abbrev         860           0
+.debug_aranges        448           0
+.debug_str           3133           0
+.debug_frame         1052           0
+.debug_loclists      2436           0
+.debug_rnglists       155           0
+Total               90367
+
+

@@ -89,6 +89,28 @@ def inspect_build_manifest(path: Path | None) -> dict[str, Any]:
     if not valid_firmware_id(identifier):
         issues.append("missing_or_invalid_manifest_firmware_id")
 
+    identity_inputs = manifest.get("build_identity_inputs")
+    if not isinstance(identity_inputs, dict):
+        issues.append("missing_or_invalid_manifest_build_identity_inputs")
+    else:
+        try:
+            identity_bytes = json.dumps(
+                identity_inputs, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")
+        except (TypeError, ValueError):
+            issues.append("unserializable_manifest_build_identity_inputs")
+        else:
+            recorded_fingerprint = manifest.get("identity_fingerprint_sha256")
+            if recorded_fingerprint != sha256_bytes(identity_bytes):
+                issues.append("manifest_identity_fingerprint_mismatch")
+            if valid_firmware_id(identifier):
+                if (
+                    identity_inputs.get("identity_format") != FIRMWARE_ID_PREFIX
+                    or not identifier.startswith(FIRMWARE_ID_PREFIX)
+                    or firmware_build_id(identity_bytes) != identifier
+                ):
+                    issues.append("manifest_firmware_id_identity_mismatch")
+
     artifacts = manifest.get("artifacts")
     if not isinstance(artifacts, dict):
         issues.append("missing_manifest_artifacts")

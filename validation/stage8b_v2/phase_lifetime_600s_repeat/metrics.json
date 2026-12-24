@@ -1,0 +1,69 @@
+{
+  "duration_s": 600,
+  "samples": 120000,
+  "maxima": {
+    "wrapped_phase_error_rad": {
+      "absolute": 0.006062499991003278,
+      "sample": 78917
+    },
+    "pipeline_raw_error_m": {
+      "absolute": 9.830480746161191e-05,
+      "sample": 78898
+    },
+    "pipeline_governed_error_mm": {
+      "absolute": 0.10232750340331576,
+      "sample": 78961
+    },
+    "interface_and_wave_error_m": {
+      "absolute": 4.22510948557258e-06,
+      "sample": 117741
+    },
+    "bounded_high_wave_error_m": {
+      "absolute": 4.9528233380877196e-09,
+      "sample": 377
+    },
+    "mixed_phase_and_wave_error_m": {
+      "absolute": 9.360607572257837e-05,
+      "sample": 78898
+    },
+    "bounded_mixed_wave_error_m": {
+      "absolute": 9.34423957800897e-05,
+      "sample": 78898
+    },
+    "bounded_high_governed_error_mm": {
+      "absolute": 0.023343505352474203,
+      "sample": 64401
+    },
+    "bounded_mixed_governed_error_mm": {
+      "absolute": 0.10265725605728626,
+      "sample": 78961
+    }
+  },
+  "source_sha256": {
+    "evaluate.py": "35f3237234bf8ec29ca4aa7e5adcab8e971328f4716b748d226147cd14252508",
+    "experimental_precision.py": "3ca583563439b46d47d261e842d57de87b1ead757d874859e5d662b10e0167c6",
+    "finalize_manifest.py": "c40e0ee667b3ad6c458d571c1343bc29bf2f703e99bd3a0704118f3229edf392",
+    "governor_conservatism.py": "90e6ff6d4a0eb61916e3a87e1076b97766415621f85ef0c38ab8217fc02d6879",
+    "lifecycle_probe.c": "e78d14f47cc2e4cb7b431361d5876d5f11d99a43fbd359c9872e67368bed3f41",
+    "make_archived_case.py": "fe302531caed8367498d0a611fb2c537fc3d5482100a33091229c71870e821af",
+    "make_passive_case.py": "f75bcf09184d697edea783780a79c41accadf75a19615fafc2bc228453c30e91",
+    "make_synthetic_case.py": "26e7f39a979b5f1c47fc1ca1ba6f34f107e27d4e1afea0e8118831c12c5408f1",
+    "offline_pipeline.c": "77871a2de9044676b11c56cde75089b8b93da4b84162926f5bb8939dcee39740",
+    "offline_pipeline.h": "f733c24f8f7e54f3e52dccb23d11d87203bc4005fea3ce618e8c06106ecec00d",
+    "phase_lifetime.py": "1b00e88441b689a06939a04e49bb18a181b45e978747891301b4554ee516aa4f",
+    "plot_diagnostics.py": "7a8756d7fcfe82a037ae76cf4da9c0d3345eedc8fd2c6abc2bb8edcee318528e",
+    "plot_replay.py": "92479c25727838e4d192e937373017e5878ffe70c851afb2034623e3ac802012",
+    "probe_pll.m": "2d46f3bc8ae7df0b1b8e1542a0861729295abb642f1197b9231f7c54c5dd9895",
+    "probe_pll.py": "269ee26b824ff85999f136fb89fe181280994eb3b5df170f140f13aaab87619f",
+    "reference_pipeline.m": "f59ea78b92bad145ef34f4f0de2f8efdf13c595c100355c1dc1ccc4cfa7679cb",
+    "run_lifecycle_probe.py": "904f919ff46d9afa44accc11f573926aa82de4cd7dc3a3d19955b3f9202380df",
+    "run_reference_pipeline.py": "328edc6e9c1d56f5b1fea86d39535dade5e84eacdd29ec66a153d9f84aea92e1",
+    "scaling_conservatism.py": "a96f7c3ec2004758cdef3acf1f2ae37ed57c62639c49104dd2f96314c6e8e3df",
+    "test_experimental_precision.py": "5b9c7c883317db44867881dccce5cc6a81fec1c066fbb3550dcfca1be5333d20",
+    "test_pipeline.py": "e65d0f9776beee28cf09fac020a73774bd344ac17a06ab7ffc7a62246e00184a",
+    "timing_audit.m": "6e1e6112221f70f12078c22a9c326aa98eb47dbdfb958729ff853d398d26b99b",
+    "timing_isolated.m": "529a61d75d4136e3fe5e6c0c0a8d76d1c52b6a294d109d5768ad677917d92646"
+  },
+  "sample_csv_sha256": "18e1490e0b83643abc20c333481d081bfb2af0cf8b1ab73c15fa32c195bd6d99",
+  "note": "Bounded cases are disconnected waveform-only counterfactuals; PLL states remain unwrapped."
+}
