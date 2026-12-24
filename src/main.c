@@ -34,6 +34,7 @@
 #define UART_RX_BUF_SIZE 80U
 #define UART_RX_RING_SIZE 128U
 #define UART_TX_RING_SIZE 1024U
+#define CLOCK_WAIT_LOOPS 3000000U
 
 // Set to 1 for normal level-shifter outputs.
 // Set to 0 if your stage inverts logic.
@@ -356,11 +357,13 @@ static uint32_t g_rxIdx = 0U;
 static uint8_t g_rxLineTooLong = 0U;
 static uint8_t g_lastRxWasCr = 0U;
 static uint8_t g_uartDmaRxBuf[64U];
+static uint16_t g_uartDmaRxPosition = 0U;
 static volatile uint8_t g_uartRxRing[UART_RX_RING_SIZE];
 static volatile uint16_t g_uartRxHead = 0U;
 static volatile uint16_t g_uartRxTail = 0U;
 static volatile uint8_t g_uartRxOverflow = 0U;
 static volatile uint32_t g_uartRxOverflowCount = 0U;
+static uint8_t g_uartDiscardLine = 0U;
 static uint8_t g_uartTxRing[UART_TX_RING_SIZE];
 static volatile uint16_t g_uartTxHead = 0U;
 static volatile uint16_t g_uartTxTail = 0U;
@@ -493,6 +496,9 @@ static uint16_t g_afZeroRaw;
 static uint32_t g_afAttempts;
 static uint64_t g_afPreviousSampleUs;
 static uint32_t g_afMaxJitterUs;
+static uint32_t g_afMinIntervalUs;
+static uint32_t g_afMaxIntervalUs;
+static uint32_t g_afMaxStartLatenessUs;
 static uint32_t g_afDeadlineExceedances;
 static uint32_t g_afTelemetryDrops;
 static volatile uint32_t g_uartErrors;
@@ -588,24 +594,28 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 {
     if (huart->Instance == USART2)
     {
-        for (uint16_t i = 0U; i < Size; i++)
+        uint16_t position = (uint16_t)(sizeof(g_uartDmaRxBuf) -
+                                       __HAL_DMA_GET_COUNTER(huart->hdmarx));
+        (void)Size;
+        if (position == sizeof(g_uartDmaRxBuf))
+            position = 0U;
+        while (g_uartDmaRxPosition != position)
         {
             uint16_t nextHead = (uint16_t)((g_uartRxHead + 1U) % UART_RX_RING_SIZE);
+            uint8_t byte = g_uartDmaRxBuf[g_uartDmaRxPosition];
+            g_uartDmaRxPosition = (uint16_t)((g_uartDmaRxPosition + 1U) %
+                                             sizeof(g_uartDmaRxBuf));
+            if (g_uartRxOverflow != 0U)
+                continue;
             if (nextHead == g_uartRxTail)
             {
                 g_uartRxOverflow = 1U;
                 g_uartRxOverflowCount++;
-                break;
+                continue;
             }
-            g_uartRxRing[g_uartRxHead] = g_uartDmaRxBuf[i];
+            g_uartRxRing[g_uartRxHead] = byte;
             g_uartRxHead = nextHead;
         }
-
-        if (HAL_UARTEx_ReceiveToIdle_DMA(&huart2, g_uartDmaRxBuf, sizeof(g_uartDmaRxBuf)) != HAL_OK)
-        {
-            Error_Handler();
-        }
-        __HAL_DMA_DISABLE_IT(huart2.hdmarx, DMA_IT_HT);
     }
 }
 
@@ -637,6 +647,14 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
     if (huart->Instance == USART2)
     {
         g_uartErrors++;
+        g_uartRxOverflow = 1U;
+        if (huart->RxState == HAL_UART_STATE_READY)
+        {
+            g_uartDmaRxPosition = 0U;
+            if (HAL_UARTEx_ReceiveToIdle_DMA(huart, g_uartDmaRxBuf,
+                                             sizeof(g_uartDmaRxBuf)) != HAL_OK)
+                Error_Handler();
+        }
     }
 }
 
@@ -650,9 +668,90 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
     }
 }
 
+static uint8_t ClockWait(volatile uint32_t *reg, uint32_t mask, uint32_t value)
+{
+    for (uint32_t i = 0U; i < CLOCK_WAIT_LOOPS; ++i)
+        if ((*reg & mask) == value)
+            return 1U;
+    return 0U;
+}
+
+static uint8_t ClockInit160(void)
+{
+    RCC->CR |= RCC_CR_HSION;
+    if (!ClockWait(&RCC->CR, RCC_CR_HSIRDY, RCC_CR_HSIRDY) ||
+        (RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_HSI)
+        return 0U;
+    __HAL_RCC_PWR_CLK_ENABLE();
+    PWR->CR5 &= ~PWR_CR5_R1MODE;
+    PWR->CR1 = (PWR->CR1 & ~PWR_CR1_VOS) | PWR_CR1_VOS_0;
+    if (!ClockWait(&PWR->SR2, PWR_SR2_VOSF, 0U) ||
+        (PWR->CR1 & PWR_CR1_VOS) != PWR_CR1_VOS_0 ||
+        (PWR->CR5 & PWR_CR5_R1MODE) != 0U)
+        return 0U;
+    FLASH->ACR = (FLASH->ACR & ~FLASH_ACR_LATENCY) | FLASH_ACR_LATENCY_4WS;
+    if ((FLASH->ACR & FLASH_ACR_LATENCY) != FLASH_ACR_LATENCY_4WS)
+        return 0U;
+    RCC->CR &= ~RCC_CR_PLLON;
+    if (!ClockWait(&RCC->CR, RCC_CR_PLLRDY, 0U))
+        return 0U;
+    RCC->PLLCFGR = RCC_PLLCFGR_PLLSRC_HSI | (3U << RCC_PLLCFGR_PLLM_Pos) |
+                   (80U << RCC_PLLCFGR_PLLN_Pos) | RCC_PLLCFGR_PLLREN;
+    RCC->CR |= RCC_CR_PLLON;
+    if (!ClockWait(&RCC->CR, RCC_CR_PLLRDY, RCC_CR_PLLRDY))
+        return 0U;
+    RCC->CFGR = (RCC->CFGR & ~(RCC_CFGR_HPRE | RCC_CFGR_PPRE1 | RCC_CFGR_PPRE2)) |
+                RCC_CFGR_HPRE_DIV2;
+    RCC->CFGR = (RCC->CFGR & ~RCC_CFGR_SW) | RCC_CFGR_SW_PLL;
+    if (!ClockWait(&RCC->CFGR, RCC_CFGR_SWS, RCC_CFGR_SWS_PLL))
+        return 0U;
+    RCC->CFGR &= ~RCC_CFGR_HPRE;
+    SystemCoreClockUpdate();
+    if (SystemCoreClock != 160000000U ||
+        (RCC->CFGR & (RCC_CFGR_HPRE | RCC_CFGR_PPRE1 | RCC_CFGR_PPRE2)) != 0U)
+        return 0U;
+    RCC->CCIPR = (RCC->CCIPR & ~(RCC_CCIPR_USART2SEL | RCC_CCIPR_I2C1SEL)) |
+                 RCC_CCIPR_USART2SEL_1 | RCC_CCIPR_I2C1SEL_1;
+    return (RCC->CCIPR & (RCC_CCIPR_USART2SEL | RCC_CCIPR_I2C1SEL)) ==
+               (RCC_CCIPR_USART2SEL_1 | RCC_CCIPR_I2C1SEL_1) &&
+           (SCB->CPACR & (0xFU << 20U)) == (0xFU << 20U) &&
+           HAL_InitTick(TICK_INT_PRIORITY) == HAL_OK;
+}
+
+static void UpdateSpeedRamp(uint32_t now, uint32_t *lastTick)
+{
+    if ((now - *lastTick) >= CONTROL_PERIOD_MS)
+    {
+        uint32_t stepHzPerTick = (g_accelHzPerSec * CONTROL_PERIOD_MS) / 1000U;
+        if (stepHzPerTick == 0U)
+            stepHzPerTick = 1U;
+        *lastTick = now;
+        if (g_currentHz < g_targetHz)
+        {
+            uint32_t diff = g_targetHz - g_currentHz;
+            g_currentHz += stepHzPerTick < diff ? stepHzPerTick : diff;
+        }
+        else if (g_currentHz > g_targetHz)
+        {
+            uint32_t diff = g_currentHz - g_targetHz;
+            g_currentHz -= stepHzPerTick < diff ? stepHzPerTick : diff;
+        }
+    }
+}
+
 int main(void)
 {
     HAL_Init();
+    if (ClockInit160() == 0U)
+    {
+        GPIO_InitTypeDef led = {0};
+        __HAL_RCC_GPIOA_CLK_ENABLE();
+        led.Pin = LED_PIN;
+        led.Mode = GPIO_MODE_OUTPUT_PP;
+        HAL_GPIO_Init(LED_PORT, &led);
+        HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_SET);
+        Error_Handler();
+    }
     GPIO_Init();
     ClosedLoopStepTimerInit();
     ManualStepTimerInit();
@@ -689,7 +788,7 @@ int main(void)
     SetAngleZero();
     if (practical_af_init(&g_practicalAdaptiveFourier) == 0)
     {
-        UartPrint("firmware: stage9.1-shadow; practical adaptive Fourier motion inhibited\r\n");
+        UartPrint("firmware: stage9.2a-shadow; practical adaptive Fourier motion inhibited\r\n");
     }
     else
     {
@@ -699,6 +798,7 @@ int main(void)
     PrintHelp();
     UartPrint("> ");
 
+    uint32_t lastSpeedTick = HAL_GetTick();
     while (1)
     {
         UartTxKick();
@@ -709,22 +809,7 @@ int main(void)
         {
             ReportSwitchChanges();
         }
-        uint32_t stepHzPerTick = (g_accelHzPerSec * CONTROL_PERIOD_MS) / 1000U;
-        if (stepHzPerTick == 0U)
-        {
-            stepHzPerTick = 1U;
-        }
-
-        if (g_currentHz < g_targetHz)
-        {
-            uint32_t diff = g_targetHz - g_currentHz;
-            g_currentHz += (diff > stepHzPerTick) ? stepHzPerTick : diff;
-        }
-        else if (g_currentHz > g_targetHz)
-        {
-            uint32_t diff = g_currentHz - g_targetHz;
-            g_currentHz -= (diff > stepHzPerTick) ? stepHzPerTick : diff;
-        }
+        UpdateSpeedRamp(HAL_GetTick(), &lastSpeedTick);
 
         PollUart();
         SensorSessionObserve();
@@ -5452,6 +5537,20 @@ static uint64_t PracticalAfNowUs(void)
     return diag_timebase_update(&g_afTimebase, TIM2->CNT);
 }
 
+static void FormatUint64Decimal(uint64_t value, char output[21])
+{
+    char reverse[20];
+    size_t count = 0U;
+    do
+    {
+        reverse[count++] = (char)('0' + value % 10U);
+        value /= 10U;
+    } while (value != 0U);
+    for (size_t i = 0U; i < count; ++i)
+        output[i] = reverse[count - i - 1U];
+    output[count] = '\0';
+}
+
 static void UpdatePracticalAdaptiveFourier(void)
 {
     uint64_t scheduled;
@@ -5479,10 +5578,20 @@ static void UpdatePracticalAdaptiveFourier(void)
         return;
     }
     now = PracticalAfNowUs();
+    {
+        uint64_t startLateness = now - scheduled;
+        if (startLateness > g_afMaxStartLatenessUs)
+            g_afMaxStartLatenessUs = startLateness > UINT32_MAX ? UINT32_MAX : (uint32_t)startLateness;
+    }
     if (g_afAttempts != 0U)
     {
         uint64_t interval = now - g_afPreviousSampleUs;
         uint64_t jitter = interval > 5000U ? interval - 5000U : 5000U - interval;
+        uint32_t interval32 = interval > UINT32_MAX ? UINT32_MAX : (uint32_t)interval;
+        if (g_afMinIntervalUs == 0U || interval32 < g_afMinIntervalUs)
+            g_afMinIntervalUs = interval32;
+        if (interval32 > g_afMaxIntervalUs)
+            g_afMaxIntervalUs = interval32;
         if (jitter > g_afMaxJitterUs)
             g_afMaxJitterUs = jitter > UINT32_MAX ? UINT32_MAX : (uint32_t)jitter;
     }
@@ -5511,9 +5620,11 @@ static void UpdatePracticalAdaptiveFourier(void)
     if (g_afTrace != 0U && index % 20U == 0U)
     {
         char msg[240];
+        char timestamp[21];
+        FormatUint64Decimal(now, timestamp);
         int length = snprintf(msg, sizeof(msg),
-                 "af_sample,%lu,%llu,%.2f,%.4f,%.4f,%.2f,%.3f,%.3f,%.4f,%u,%u,%u\r\n",
-                 (unsigned long)index, (unsigned long long)now,
+                 "af_sample,%lu,%s,%.2f,%.4f,%.4f,%.2f,%.3f,%.3f,%.4f,%u,%u,%u\r\n",
+                 (unsigned long)index, timestamp,
                  (double)(sample.theta_valid ? sample.theta_rad * 180.0f / PI_F : NAN),
                  (double)g_practicalAdaptiveFourier.phase_rad,
                  (double)g_practicalAdaptiveFourier.frequency_rad_s,
@@ -5613,7 +5724,7 @@ static void PrintPracticalAdaptiveFourierDiagnostics(void)
              (unsigned long)g_practicalAdaptiveFourier.controller_errors);
     UartPrint(msg);
     snprintf(msg, sizeof(msg),
-             "af_timing build=stage9.1-shadow hclk_hz=%lu tim2_clk_hz=%lu timer_hz=1000000 "
+             "af_timing build=stage9.2a-shadow hclk_hz=%lu tim2_clk_hz=%lu timer_hz=1000000 "
              "clock_ok=%u controller_avg_us=%.1f controller_max_us=%.1f "
              "update_avg_us=%.1f update_max_us=%.1f jitter_max_us=%lu\r\n",
              (unsigned long)g_afClockHz, (unsigned long)g_afTimerHz,
@@ -5625,6 +5736,11 @@ static void PrintPracticalAdaptiveFourierDiagnostics(void)
                  ((double)g_afTimedSamples * g_afClockHz) : 0.0,
              g_afClockHz ? (double)g_afUpdateMaxCycles * 1000000.0 / g_afClockHz : 0.0,
              (unsigned long)g_afMaxJitterUs);
+    UartPrint(msg);
+    snprintf(msg, sizeof(msg),
+             "af_intervals min_us=%lu max_us=%lu start_lateness_max_us=%lu rx_overflows=%lu\r\n",
+             (unsigned long)g_afMinIntervalUs, (unsigned long)g_afMaxIntervalUs,
+             (unsigned long)g_afMaxStartLatenessUs, (unsigned long)g_uartRxOverflowCount);
     UartPrint(msg);
     snprintf(msg, sizeof(msg),
              "af_counts samples=%lu pll_valid=%lu missed_slots=%lu deadline_exceeded=%lu "
@@ -5815,6 +5931,7 @@ static uint8_t ProcessPracticalAdaptiveFourierCommand(char *line)
             {
                 g_afZeroRaw = g_angleZeroRaw;
                 g_afAttempts = g_afMaxJitterUs = g_afDeadlineExceedances = 0U;
+                g_afMinIntervalUs = g_afMaxIntervalUs = g_afMaxStartLatenessUs = 0U;
                 g_afTelemetryDrops = g_afTimedSamples = 0U;
                 g_afControllerMaxCycles = g_afUpdateMaxCycles = 0U;
                 g_afControllerCycles = g_afUpdateCycles = 0U;
@@ -5965,6 +6082,7 @@ static uint8_t ProcessControllerRequest(char *line)
 {
     unsigned long requestId;
     char command[24];
+    char variant[16];
     char mapped[96];
     char *cursor;
     char response[160];
@@ -5999,7 +6117,6 @@ static uint8_t ProcessControllerRequest(char *line)
     }
     else if (strcmp(command, "parametric") == 0)
     {
-        char variant[16];
         if (sscanf(cursor, "%15s", variant) != 1)
         {
             snprintf(response, sizeof(response),
@@ -7103,10 +7220,18 @@ static void PollUart(void)
     if (g_uartRxOverflow != 0U)
     {
         char msg[80];
-        snprintf(msg, sizeof(msg), "uart rx overflow (%lu)\r\n",
+        uint32_t primask = __get_PRIMASK();
+        __disable_irq();
+        g_uartRxTail = g_uartRxHead;
+        g_uartRxOverflow = 0U;
+        if (primask == 0U)
+            __enable_irq();
+        g_rxIdx = 0U;
+        g_rxLineTooLong = 0U;
+        g_uartDiscardLine = 1U;
+        snprintf(msg, sizeof(msg), "uart rx discontinuity; discarding line (overflows=%lu)\r\n",
                  (unsigned long)g_uartRxOverflowCount);
         UartPrint(msg);
-        g_uartRxOverflow = 0U;
     }
 
     while (g_uartRxTail != g_uartRxHead)
@@ -7114,6 +7239,15 @@ static void PollUart(void)
         ch = g_uartRxRing[g_uartRxTail];
         g_uartRxTail = (uint16_t)((g_uartRxTail + 1U) % UART_RX_RING_SIZE);
 
+        if (g_uartDiscardLine != 0U)
+        {
+            if (ch == '\r' || ch == '\n')
+            {
+                g_uartDiscardLine = 0U;
+                g_lastRxWasCr = (ch == '\r') ? 1U : 0U;
+            }
+            continue;
+        }
         if (ch == '\r' || ch == '\n')
         {
             if (ch == '\n' && g_lastRxWasCr != 0U)
@@ -7296,7 +7430,7 @@ static void USART2_Init(void)
     hdma_usart2_rx.Init.MemInc = DMA_MINC_ENABLE;
     hdma_usart2_rx.Init.PeriphDataAlignment = DMA_PDATAALIGN_BYTE;
     hdma_usart2_rx.Init.MemDataAlignment = DMA_MDATAALIGN_BYTE;
-    hdma_usart2_rx.Init.Mode = DMA_NORMAL;
+    hdma_usart2_rx.Init.Mode = DMA_CIRCULAR;
     hdma_usart2_rx.Init.Priority = DMA_PRIORITY_LOW;
 
     if (HAL_DMA_Init(&hdma_usart2_rx) != HAL_OK)
@@ -7310,7 +7444,6 @@ static void USART2_Init(void)
     {
         Error_Handler();
     }
-    __HAL_DMA_DISABLE_IT(huart2.hdmarx, DMA_IT_HT);
 }
 
 static void Error_Handler(void)

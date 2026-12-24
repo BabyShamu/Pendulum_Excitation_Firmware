@@ -13,6 +13,7 @@ static diag_scheduler_t g_afScheduler;
 static uint8_t g_afTimingReady = 1U, g_angleZeroValid = 1U, g_closedLoopFault, g_afTrace;
 static uint16_t g_angleZeroRaw, g_afZeroRaw;
 static uint32_t g_afAttempts, g_afMaxJitterUs, g_afDeadlineExceedances;
+static uint32_t g_afMinIntervalUs, g_afMaxIntervalUs, g_afMaxStartLatenessUs;
 static uint32_t g_afTelemetryDrops, g_afTimedSamples;
 static uint32_t g_afControllerMaxCycles, g_afUpdateMaxCycles;
 static uint64_t g_afControllerCycles, g_afUpdateCycles, g_afPreviousSampleUs;
