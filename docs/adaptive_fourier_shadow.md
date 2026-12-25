@@ -613,3 +613,18 @@ The internal calculation engine is shared by both routes. Check the separate
 by braking. Session exit and timer state do not measure carriage motion.
 Legacy virtual_* report keys are retained for data analysis. The physical_backend
 record identifies physical output. No timing, authorization or motion limits changed.
+
+### AS5600 pre-arm recovery
+
+Builds: stage10.2-lowstroke-relock and stage10.2-relock-locked. Before arm,
+a failed AS5600 transaction with a valid zero and valid timing clears the
+estimate and request. The next scheduled 5 ms slot attempts a fresh read.
+The third consecutive or fourth cumulative failure since AF start faults.
+No blocking bus clear, old-angle substitution or automatic arming occurs.
+Wait for ready and pll_valid=1 again before explicit arm. A recovered read
+alone does not establish lock. Angle plausibility, invalid zero, timing and
+armed feedback faults retain immediate rejection. Existing interlocks remain
+independent. AF diagnostics after stop include af_recovery if applicable.
+read_recoveries counts streaks followed by an accepted sample, pll_relocks
+counts returns to a valid PLL, and limit_faults counts exhausted budgets.
+These thresholds are engineering defaults, not measurements of bus reliability.

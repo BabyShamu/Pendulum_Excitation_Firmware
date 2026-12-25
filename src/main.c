@@ -47,9 +47,9 @@
 #define AF_LOW_STROKE_COMMISSIONING 0U
 #endif
 #if AF_LOW_STROKE_COMMISSIONING == 1U
-#define FIRMWARE_ID "stage10.2-lowstroke-console"
+#define FIRMWARE_ID "stage10.2-lowstroke-relock"
 #elif AF_LOW_STROKE_COMMISSIONING == 0U
-#define FIRMWARE_ID "stage10.2-console-locked"
+#define FIRMWARE_ID "stage10.2-relock-locked"
 #else
 #error AF_LOW_STROKE_COMMISSIONING must be 0 or 1
 #endif
@@ -7103,9 +7103,14 @@ static void UpdatePracticalAdaptiveFourier(void)
     }
     g_afPreviousSampleUs = now;
     uint16_t angle;
+    const uint32_t failuresBefore = g_as5600TotalReadFailures;
     HAL_StatusTypeDef readStatus = AS5600_ReadAngleOnce(&angle);
     practical_af_sample_t sample = {0};
     sample.sensor_read_succeeded = readStatus == HAL_OK;
+    /* Only transport errors increment this counter. A plausibility rejection
+     * also returns HAL_ERROR but must still fault immediately. */
+    sample.transport_failure = readStatus != HAL_OK && g_i2cReady != 0U &&
+                               g_as5600TotalReadFailures != failuresBefore;
     sample.theta_valid = sample.sensor_read_succeeded && g_angleZeroValid != 0U;
     sample.measurement_fresh = true;
     sample.zero_reference_valid = g_angleZeroValid != 0U;
@@ -7375,6 +7380,17 @@ static void PrintPracticalAdaptiveFourierDiagnostics(void)
              (unsigned long)snapshot->uartErrors, (unsigned long)snapshot->telemetryDrops,
              (unsigned int)controller->fault_status);
     UartPrint(msg);
+    if (controller->prearm_read_failures != 0U)
+    {
+        snprintf(msg, sizeof(msg),
+                 "af_recovery read_failures=%lu streak=%lu read_recoveries=%lu pll_relocks=%lu limit_faults=%lu\r\n",
+                 (unsigned long)controller->prearm_read_failures,
+                 (unsigned long)controller->prearm_failure_streak,
+                 (unsigned long)controller->prearm_read_recoveries,
+                 (unsigned long)controller->prearm_relocks,
+                 (unsigned long)controller->prearm_limit_faults);
+        UartPrint(msg);
+    }
 }
 
 static uint8_t PracticalAfParseUnsigned(const char *text, unsigned long *value)

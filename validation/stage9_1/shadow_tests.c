@@ -261,6 +261,60 @@ static void test_lifecycle_and_timing(void)
     assert(state.motion_authorized_m == 0.0f && state.raw_fourier_m == 0.0f);
 }
 
+static void read_failure(practical_af_state_t *state, uint32_t i)
+{
+    practical_af_sample_t sample = {
+        .measurement_fresh = true, .zero_reference_valid = true,
+        .timing_accepted = true, .transport_failure = true,
+        .schedule_index = i, .attempt_index = i, .now_ms = i * 5U,
+        .scheduled_time_us = (uint64_t)(i + 1U) * 5000U,
+        .measured_time_us = (uint64_t)(i + 1U) * 5000U
+    };
+    practical_af_output_t out = practical_af_step(state, &sample);
+    assert(!out.motion_authorized && !out.pll_valid && out.raw_fourier_m == 0.0f);
+    assert(!state->measurement_valid && !state->pll_valid && !state->motion_authorized);
+    assert(state->raw_fourier_m == 0.0f && state->motion_authorized_m == 0.0f);
+}
+
+static void test_transport_relock(void)
+{
+    practical_af_state_t s;
+    assert(practical_af_init(&s) == 0);
+    s.config.stroke_mm = 0.5f;
+    assert(practical_af_start(&s, 0) == 0);
+    uint32_t i = acquire(&s, 0);
+    read_failure(&s, i++);
+    assert(s.lifecycle == PRACTICAL_AF_ACQUIRING_PLL && !s.pll.adapter.estimator.sample_count);
+    assert(practical_af_arm_shadow(&s, i * 5U) != 0);
+    read_failure(&s, i++);
+    assert(s.prearm_failure_streak == 2U);
+    for (; i < 2000U && s.lifecycle != PRACTICAL_AF_READY; ++i)
+        feed(&s, i, i * 5U, 0.4f * cosf((float)i * 0.02f), 0, true);
+    assert(s.lifecycle == PRACTICAL_AF_READY && s.prearm_relocks == 1U);
+    assert(s.prearm_read_recoveries == 1U && !s.prearm_failure_streak);
+    assert(s.sensor_rejections == 2U && !s.prearm_limit_faults);
+    assert(practical_af_arm_shadow(&s, i * 5U) == 0);
+    read_failure(&s, i);
+    assert(s.lifecycle == PRACTICAL_AF_FAULTED && s.prearm_read_failures == 2U);
+    assert(practical_af_rearm(&s) == 0 && practical_af_start(&s, 0) == 0);
+    assert(!s.prearm_read_failures && !s.prearm_relocks);
+    for (i = 0; i < 3U; ++i) read_failure(&s, i);
+    assert(s.lifecycle == PRACTICAL_AF_FAULTED && s.prearm_limit_faults == 1U);
+    assert(practical_af_rearm(&s) == 0 && practical_af_start(&s, 0) == 0);
+    for (i = 0; i < 6U; i += 2U)
+    {
+        read_failure(&s, i);
+        feed(&s, i + 1U, (i + 1U) * 5U, 0.3f, 0, true);
+    }
+    assert(s.lifecycle == PRACTICAL_AF_ACQUIRING_PLL);
+    read_failure(&s, 6U);
+    assert(s.lifecycle == PRACTICAL_AF_FAULTED && s.prearm_limit_faults == 1U);
+    assert(practical_af_rearm(&s) == 0 && practical_af_start(&s, 0) == 0);
+    read_failure(&s, 0U);
+    feed(&s, 1U, 5U, 0.3f, 61, true);
+    assert(s.lifecycle == PRACTICAL_AF_FAULTED && s.timing_rejections == 1U);
+}
+
 static void test_low_amplitude_latch(void)
 {
     practical_af_state_t state;
@@ -335,6 +389,7 @@ static void test_deferred_report_and_foreground(void)
 
 int main(void)
 {
+    test_transport_relock();
     test_parser();
     test_lifecycle_and_timing();
     test_low_amplitude_latch();

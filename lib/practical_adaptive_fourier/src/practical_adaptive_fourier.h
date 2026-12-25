@@ -58,6 +58,12 @@ typedef struct
     uint32_t start_ms;
     uint32_t missed_deadlines;
     uint32_t sensor_rejections;
+    uint32_t prearm_read_failures;
+    uint32_t prearm_failure_streak;
+    uint32_t prearm_read_recoveries;
+    uint32_t prearm_relocks;
+    uint32_t prearm_limit_faults;
+    bool prearm_relocking;
     uint32_t controller_errors;
     uint32_t timing_rejections;
     uint32_t valid_pll_samples;
@@ -84,6 +90,8 @@ typedef struct
     uint32_t schedule_index;
     uint32_t attempt_index;
     uint32_t now_ms;
+    /* Explicit opt-in for a failed AS5600 transaction, never a bad angle. */
+    bool transport_failure;
 } practical_af_sample_t;
 
 typedef struct

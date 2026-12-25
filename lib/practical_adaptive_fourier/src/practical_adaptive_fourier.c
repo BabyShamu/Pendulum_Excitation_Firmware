@@ -150,6 +150,10 @@ int practical_af_start(practical_af_state_t *state, uint32_t now_ms)
     state->fault_status = ADAPTIVE_PLL_INPUT_ACCEPTED;
     state->missed_deadlines = 0U;
     state->sensor_rejections = 0U;
+    state->prearm_read_failures = state->prearm_failure_streak = 0U;
+    state->prearm_read_recoveries = state->prearm_relocks = 0U;
+    state->prearm_limit_faults = 0U;
+    state->prearm_relocking = false;
     state->timing_rejections = 0U;
     state->controller_errors = 0U;
     state->valid_pll_samples = 0U;
@@ -315,12 +319,49 @@ practical_af_output_t practical_af_step(practical_af_state_t *state,
             state->timing_rejections++;
         else
             state->sensor_rejections++;
+        /* The PLL adapter has reset its estimator. Preserve the outer
+         * scheduler history to catch jitter/gaps even across failed reads.
+         * Retry only on the next 5 ms slot, never with a cached angle. */
+        if (pll_output.status == ADAPTIVE_PLL_INPUT_SENSOR_FAILURE &&
+            pll_output.timing_accepted && sample->transport_failure &&
+            !sample->sensor_read_succeeded && !sample->theta_valid &&
+            sample->zero_reference_valid && !state->protection_stop &&
+            (state->lifecycle == PRACTICAL_AF_WAITING_FOR_MOTION ||
+             state->lifecycle == PRACTICAL_AF_ACQUIRING_PLL ||
+             state->lifecycle == PRACTICAL_AF_READY))
+        {
+            state->prearm_read_failures++;
+            state->prearm_failure_streak++;
+            if (state->prearm_failure_streak <= 2U && state->prearm_read_failures <= 3U)
+            {
+                state->prearm_relocking = true;
+                state->measurement_valid = state->pll_valid = false;
+                state->motion_authorized = false;
+                state->phase_rad = state->frequency_rad_s = state->amplitude_rad = 0.0;
+                state->raw_fourier_m = state->motion_authorized_m = 0.0f;
+                state->scaling = state->rho = 0.0f;
+                state->lifecycle = PRACTICAL_AF_ACQUIRING_PLL;
+                output.lifecycle = state->lifecycle;
+                return output;
+            }
+            state->prearm_limit_faults++;
+        }
         practical_af_fault(state, pll_output.status);
         output.controller_updated = true;
         output.lifecycle = state->lifecycle;
         return output;
     }
 
+    if (state->prearm_failure_streak != 0U)
+    {
+        state->prearm_read_recoveries++;
+        state->prearm_failure_streak = 0U;
+    }
+    if (state->prearm_relocking && pll_output.estimate.valid)
+    {
+        state->prearm_relocks++;
+        state->prearm_relocking = false;
+    }
     if (!pll_output.estimate.valid)
     {
         if (state->lifecycle == PRACTICAL_AF_READY ||
