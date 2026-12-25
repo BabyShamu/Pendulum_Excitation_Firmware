@@ -1,6 +1,6 @@
 # Adaptive Fourier production shadow
 
-The `nucleo_g474re` build reports `stage10.2-restart-locked`. It contains a
+The `nucleo_g474re` build reports `stage10.2-preflight-locked`. It contains a
 physical STEP/DIR backend, but its commissioning gate is locked and cannot be
 released by a terminal command. It is not an actuator interlock: independently isolate
 the stepper, latch, magnet and any other applicable actuators before upload,
@@ -444,7 +444,15 @@ Limit, timing, trajectory or safety-interlock faults instead cut the pulse strea
 immediately, which cannot guarantee bounded physical deceleration.
 
 The physical owner uses the calibrated travel, 2 mm margins, homing, commanded
-position, switches, sensor safety and existing fault latch. `af vfault` retains
+position, switches, sensor safety and existing fault latch. The shared geometry
+check now runs before accepting authorization, during idle authorization service,
+and before and during timer reservation. It rejects nonfinite or invalid stroke,
+wrong calibration, a stroke outside usable travel, and a commanded position
+outside the requested stroke. A rejected fresh authorization clears any prior
+one. These are commanded-position and firmware-policy checks, not independent
+verification of physical position or approved driver limits. The actual production
+flash gate remains locked, including in a separate source-extracted host check;
+physical backend lifecycle tests still substitute a mock gate. `af vfault` retains
 the first virtual/physical fault; `source=physical_interlock` detail bits include
 1=upper limit, 2=lower limit, 4=homing/calibration/position change, 8=existing
 motion fault, 16=authorization/sensor/output interlock, 32=inconsistent edge

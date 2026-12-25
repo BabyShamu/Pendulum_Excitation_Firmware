@@ -39,7 +39,7 @@
 #define UART_TX_RING_SIZE 1024U
 #define CLOCK_WAIT_LOOPS 3000000U
 #define AF_COMMAND_SLACK_US 250U
-#define FIRMWARE_ID "stage10.2-restart-locked"
+#define FIRMWARE_ID "stage10.2-preflight-locked"
 
 // Set to 1 for normal level-shifter outputs.
 // Set to 0 if your stage inverts logic.
@@ -2150,6 +2150,23 @@ static uint8_t PhysicalCommissioningReady(void)
     return *(const volatile uint32_t *)&g_afCommissioningLock == 0U ? 1U : 0U;
 }
 
+static uint8_t PhysicalGeometryReady(void)
+{
+    /* Commanded geometry only: it is not independent position feedback. */
+    const float stroke = g_practicalAdaptiveFourier.config.stroke_mm;
+    const int32_t safeHalfSteps = (int32_t)(g_travelSteps / 2U) - 80;
+    const int32_t position = g_positionSteps;
+    if (g_homed == 0U || !isfinite(g_stepsPerMm) ||
+        fabsf(g_stepsPerMm - 40.0f) > 0.0001f ||
+        !isfinite(stroke) || stroke <= 0.0f || stroke > 7.5f || safeHalfSteps <= 0 ||
+        ceilf(stroke * 40.0f) > (float)safeHalfSteps ||
+        position < -safeHalfSteps || position > safeHalfSteps ||
+        fabsf((float)position / 40.0f) > stroke ||
+        UpperLimitPressed() != 0U || LowerLimitPressed() != 0U)
+        return 0U;
+    return 1U;
+}
+
 static void VirtualStepDiagnosticSchedule(void)
 {
     uint32_t delayUs = 50U;
@@ -2187,9 +2204,9 @@ static void PhysicalRevokeExcitation(void)
 static void PhysicalAuthorizationService(void)
 {
     if (g_afPhysicalAuthorized != 0U && g_afPhysicalOutput == 0U &&
-        (PhysicalCommissioningReady() == 0U || g_homed == 0U ||
+        (PhysicalCommissioningReady() == 0U || PhysicalGeometryReady() == 0U ||
          g_closedLoopFault != 0U || g_pendulumAngleSafetyAvailable == 0U ||
-         g_angleZeroValid == 0U || UpperLimitPressed() != 0U || LowerLimitPressed() != 0U))
+         g_angleZeroValid == 0U || g_afTimingReady == 0U))
     {
         g_afPhysicalAuthorized = 0U;
         g_afPhysicalRequested = 0U;
@@ -2707,13 +2724,7 @@ static void VirtualStepDiagnosticStart(uint8_t live)
     }
     if (live == 2U || live == 3U)
     {
-        int32_t safeHalfSteps = (int32_t)(g_travelSteps / 2U) - 80;
-        if (g_homed == 0U || !isfinite(g_stepsPerMm) ||
-            fabsf(g_stepsPerMm - 40.0f) > 0.0001f || safeHalfSteps <= 0 ||
-            ceilf(g_practicalAdaptiveFourier.config.stroke_mm * 40.0f) > (float)safeHalfSteps ||
-            g_positionSteps < -safeHalfSteps || g_positionSteps > safeHalfSteps ||
-            fabsf((float)g_positionSteps / 40.0f) > g_practicalAdaptiveFourier.config.stroke_mm ||
-            UpperLimitPressed() != 0U || LowerLimitPressed() != 0U)
+        if (PhysicalGeometryReady() == 0U)
         {
             UartPrint("physical check rejected: home, 40 steps/mm, travel, position or limit switch\r\n");
             return;
@@ -2748,13 +2759,10 @@ static void VirtualStepDiagnosticStart(uint8_t live)
         g_closedLoopActuatorPhase != CLOSED_LOOP_PHASE_IDLE ||
         (TIM6->CR1 & TIM_CR1_CEN) != 0U || (TIM7->CR1 & TIM_CR1_CEN) != 0U ||
         ((live == 2U || live == 3U) &&
-         (g_homed == 0U || !isfinite(g_stepsPerMm) ||
-          fabsf(g_stepsPerMm - 40.0f) > 0.0001f ||
+         (PhysicalGeometryReady() == 0U ||
           (int64_t)g_positionSteps !=
               (CLOSED_LOOP_COMMAND_SIGN < 0.0f ? -(int64_t)initialSteps : (int64_t)initialSteps) ||
-          (int32_t)(g_travelSteps / 2U) - 80 <
-              (int32_t)ceilf(g_practicalAdaptiveFourier.config.stroke_mm * 40.0f) ||
-          g_closedLoopFault != 0U || UpperLimitPressed() != 0U || LowerLimitPressed() != 0U ||
+          g_closedLoopFault != 0U ||
           (live == 3U &&
            (PhysicalCommissioningReady() == 0U || g_afPhysicalAuthorized == 0U)))))
     {
@@ -7660,13 +7668,16 @@ static void ProcessLine(char *line)
     }
     if (strcmp(line, "af authorize") == 0)
     {
+        /* Never retain a prior authorization after a rejected fresh request. */
+        g_afPhysicalAuthorized = 0U;
         if (g_afPhysicalRequested == 0U || PhysicalCommissioningReady() == 0U)
             UartPrint("af authorize rejected: physical mode or commissioning approval unavailable\r\n");
         else if (PracticalAfIsActive() != 0U || PivotMotionIsActive() != 0U ||
-                 ClosedLoopActuatorIsActive() != 0U || g_homed == 0U ||
-                 g_closedLoopFault != 0U || PendulumAngleSafetyReadyForMotion() == 0U ||
-                 UpperLimitPressed() != 0U || LowerLimitPressed() != 0U)
-            UartPrint("af authorize rejected: motion, home, sensor or switch interlock\r\n");
+                 ClosedLoopActuatorIsActive() != 0U || ReturnToZeroIsActive() != 0U ||
+                 g_afTimingReady == 0U || g_practicalAdaptiveFourier.config.shadow_mode == 0U ||
+                 PhysicalGeometryReady() == 0U || g_closedLoopFault != 0U ||
+                 PendulumAngleSafetyReadyForMotion() == 0U || PhysicalGeometryReady() == 0U)
+            UartPrint("af authorize rejected: motion, timing, calibration, travel, sensor or switch interlock\r\n");
         else
         {
             g_afPhysicalAuthorized = 1U;

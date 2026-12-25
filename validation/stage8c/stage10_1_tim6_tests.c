@@ -105,6 +105,9 @@ static uint8_t ClosedLoopActuatorIsActive(void) { return g_tim6TrajectoryOwner !
 static uint8_t ReturnToZeroIsActive(void) { return fake_return; }
 static uint8_t UpperLimitPressed(void) { return upper_limit; }
 static uint8_t LowerLimitPressed(void) { return lower_limit; }
+#define PhysicalCommissioningReady ProductionPhysicalCommissioningReady
+#include "stage101_gate.inc"
+#undef PhysicalCommissioningReady
 static uint8_t PhysicalCommissioningReady(void) { return commissioning_ready; }
 static uint8_t PendulumAngleSafetyReadyForMotion(void) { return g_pendulumAngleSafetyAvailable; }
 static uint8_t ActiveState(uint8_t on) { return on; }
@@ -543,6 +546,7 @@ int main(void)
     char authorize[] = "af authorize";
     char physical_timing[] = "af vtime 60 160 11 8";
     char default_timing[] = "af vtime 5 5 10 5";
+    assert(ProductionPhysicalCommissioningReady() == 0U);
     guarded_line(physical_mode);
     guarded_line(authorize);
     assert(g_afPhysicalRequested && !g_afPhysicalAuthorized);
@@ -1028,6 +1032,32 @@ int main(void)
     g_travelSteps = 1000U;
     g_stepsPerMm = 40.0f;
     g_positionSteps = 0;
+    guarded_line(physical_mode);
+    guarded_line(authorize);
+    assert(g_afPhysicalAuthorized);
+    /* Invalid geometry must reject a fresh request and clear stale authorization. */
+    g_travelSteps = 700U;
+    guarded_line(authorize);
+    assert(!g_afPhysicalAuthorized && !g_virtualDiagnosticSession);
+    g_travelSteps = 1000U;
+    g_practicalAdaptiveFourier.config.stroke_mm = NAN;
+    guarded_line(authorize);
+    assert(!g_afPhysicalAuthorized);
+    g_practicalAdaptiveFourier.config.stroke_mm = 7.5f;
+    g_positionSteps = 301;
+    guarded_line(authorize);
+    assert(!g_afPhysicalAuthorized);
+    g_positionSteps = 0;
+    g_stepsPerMm = 39.0f;
+    guarded_line(authorize);
+    assert(!g_afPhysicalAuthorized);
+    g_stepsPerMm = 40.0f;
+    guarded_line(authorize);
+    assert(g_afPhysicalAuthorized);
+    g_travelSteps = 700U;
+    PhysicalAuthorizationService();
+    assert(!g_afPhysicalAuthorized && !g_afPhysicalRequested);
+    g_travelSteps = 1000U;
     guarded_line(physical_mode);
     guarded_line(authorize);
     assert(g_afPhysicalAuthorized);
