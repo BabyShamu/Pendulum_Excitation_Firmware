@@ -43,7 +43,16 @@
 #define UART_TX_RING_SIZE 1024U
 #define CLOCK_WAIT_LOOPS 3000000U
 #define AF_COMMAND_SLACK_US 250U
-#define FIRMWARE_ID "stage10.2-estop-reservation-locked"
+#ifndef AF_LOW_STROKE_COMMISSIONING
+#define AF_LOW_STROKE_COMMISSIONING 0U
+#endif
+#if AF_LOW_STROKE_COMMISSIONING == 1U
+#define FIRMWARE_ID "stage10.2-lowstroke-commissioning"
+#elif AF_LOW_STROKE_COMMISSIONING == 0U
+#define FIRMWARE_ID "stage10.2-lowstroke-locked"
+#else
+#error AF_LOW_STROKE_COMMISSIONING must be 0 or 1
+#endif
 
 // Set to 1 for normal level-shifter outputs.
 // Set to 0 if your stage inverts logic.
@@ -2315,12 +2324,28 @@ static void ClosedLoopTimerScheduleUs(uint32_t delayUs)
     g_closedLoopTimerArmCount++;
 }
 
-/* Read from flash on every check; this build has no runtime unlock. */
-static const uint32_t g_afCommissioningLock = 1U;
+/* Default production remains flash-locked. The separately selected
+ * commissioning build permits only one operator-reviewed configuration;
+ * there is no serial command to widen the envelope or unlock production. */
+static const uint32_t g_afCommissioningLock =
+#if defined(AF_LOW_STROKE_COMMISSIONING) && AF_LOW_STROKE_COMMISSIONING == 1U
+    0U;
+#else
+    1U;
+#endif
 
 static uint8_t PhysicalCommissioningReady(void)
 {
-    return *(const volatile uint32_t *)&g_afCommissioningLock == 0U ? 1U : 0U;
+    if (*(const volatile uint32_t *)&g_afCommissioningLock != 0U)
+        return 0U;
+    return g_practicalAdaptiveFourier.config.shadow_mode != 0U &&
+           g_practicalAdaptiveFourier.config.stroke_mm == 0.5f &&
+           g_practicalAdaptiveFourier.config.duration_ms == 15000U &&
+           g_virtualDiagnosticConfig.high_us == 5U &&
+           g_virtualDiagnosticConfig.low_us == 5U &&
+           g_virtualDiagnosticConfig.dir_setup_us == 10U &&
+           g_virtualDiagnosticConfig.dir_hold_us == 5U &&
+           g_virtualDiagnosticConfig.min_step_period_us == 200U;
 }
 
 static uint8_t PhysicalGeometryReady(void)
@@ -2913,7 +2938,7 @@ static void VirtualStepDiagnosticStart(uint8_t live)
     }
     if (live == 3U &&
         (PhysicalCommissioningReady() == 0U || g_afPhysicalRequested == 0U ||
-         g_afPhysicalAuthorized == 0U))
+         g_afPhysicalAuthorized == 0U || g_positionSteps != 0))
     {
         UartPrint("af physical rejected: commissioning authorization locked\r\n");
         return;
@@ -2964,7 +2989,8 @@ static void VirtualStepDiagnosticStart(uint8_t live)
               (CLOSED_LOOP_COMMAND_SIGN < 0.0f ? -(int64_t)initialSteps : (int64_t)initialSteps) ||
           g_closedLoopFault != 0U ||
           (live == 3U &&
-           (PhysicalCommissioningReady() == 0U || g_afPhysicalAuthorized == 0U)))))
+           (PhysicalCommissioningReady() == 0U || g_afPhysicalAuthorized == 0U ||
+             g_positionSteps != 0)))))
     {
         if (primask == 0U)
             __enable_irq();
@@ -5625,7 +5651,11 @@ static void PrintHelp(void)
     UartPrint("  af duration 15|30|60 | af shadow 0|1 | af start|arm|stop|status|diag|config\r\n");
     UartPrint("  af vtime <high> <low> <setup> <hold> | af vtest (synthetic, no GPIO)\r\n");
     UartPrint("  af vlive | af pcheck | af vreport | af vfault | af vedges | af vexit (virtual only)\r\n");
+#if AF_LOW_STROKE_COMMISSIONING == 1U
+    UartPrint("  af mode physical|shadow | af authorize (0.5 mm/15 s commissioning profile only)\r\n");
+#else
     UartPrint("  af mode physical|shadow | af authorize (physical commissioning locked)\r\n");
+#endif
     UartPrint("DIAGNOSTICS:\r\n");
     UartPrint("  diag [param start|param stop|trajectory <amp> <freq> <duration>]\r\n");
     UartPrint("  param_trace 0|1 | ar_trace 0|10|20|...|50\r\n");
@@ -7996,11 +8026,15 @@ static void ProcessLine(char *line)
             UartPrint("af mode rejected: controller or motion active\r\n");
         else
         {
-            g_afPhysicalRequested = strcmp(line, "af mode physical") == 0 ? 1U : 0U;
+            g_afPhysicalRequested = strcmp(line, "af mode physical") == 0 &&
+                                     EstopBlocked() == 0U && g_estopPending == 0U ? 1U : 0U;
             g_afPhysicalAuthorized = 0U;
-            UartPrint(g_afPhysicalRequested != 0U ?
-                      "af mode physical selected: unauthorized; commissioning locked\r\n" :
-                      "af mode shadow selected: physical authorization cleared\r\n");
+            if (g_afPhysicalRequested != 0U)
+                UartPrint(PhysicalCommissioningReady() != 0U ?
+                          "af mode physical selected: low-stroke profile only; unauthorized\r\n" :
+                          "af mode physical selected: unauthorized; commissioning locked or profile mismatch\r\n");
+            else
+                UartPrint("af physical selection cleared: shadow mode or E-stop\r\n");
         }
         return;
     }
@@ -8014,13 +8048,13 @@ static void ProcessLine(char *line)
             UartPrint("af authorize rejected: estop latched\r\n");
         }
         else if (g_afPhysicalRequested == 0U || PhysicalCommissioningReady() == 0U)
-            UartPrint("af authorize rejected: physical mode or commissioning approval unavailable\r\n");
+            UartPrint("af authorize rejected: physical mode, commissioning build or approved 0.5 mm/15 s timing profile unavailable\r\n");
         else if (PracticalAfIsActive() != 0U || PivotMotionIsActive() != 0U ||
                  ClosedLoopActuatorIsActive() != 0U || ReturnToZeroIsActive() != 0U ||
                  g_afTimingReady == 0U || g_practicalAdaptiveFourier.config.shadow_mode == 0U ||
-                 PhysicalGeometryReady() == 0U || g_closedLoopFault != 0U ||
+                 PhysicalGeometryReady() == 0U || g_positionSteps != 0 || g_closedLoopFault != 0U ||
                  PendulumAngleSafetyReadyForMotion() == 0U || PhysicalGeometryReady() == 0U)
-            UartPrint("af authorize rejected: motion, timing, calibration, travel, sensor or switch interlock\r\n");
+            UartPrint("af authorize rejected: motion, timing, home/center, calibration, travel, sensor or switch interlock\r\n");
         else
         {
             /* Sensor polling above may be interrupted by E-stop. Commit
@@ -8030,8 +8064,8 @@ static void ProcessLine(char *line)
             __disable_irq();
             accepted = EstopBlocked() == 0U && g_estopPending == 0U &&
                        g_afPhysicalRequested != 0U && PhysicalCommissioningReady() != 0U &&
-                       PhysicalGeometryReady() != 0U && g_closedLoopFault == 0U &&
-                       g_pendulumAngleSafetyAvailable != 0U && g_angleZeroValid != 0U &&
+                       PhysicalGeometryReady() != 0U && g_positionSteps == 0 &&
+                       g_closedLoopFault == 0U && g_pendulumAngleSafetyAvailable != 0U && g_angleZeroValid != 0U &&
                        g_afTimingReady != 0U;
             g_afPhysicalAuthorized = accepted;
             if (accepted == 0U)

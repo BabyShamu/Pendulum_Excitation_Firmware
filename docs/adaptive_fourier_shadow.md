@@ -1,7 +1,7 @@
 # Adaptive Fourier production shadow
 
 The current `nucleo_g474re` source identifies itself as
-`stage10.2-estop-reservation-locked`. It contains a physical STEP/DIR backend, but
+`stage10.2-lowstroke-locked`. It contains a physical STEP/DIR backend, but
 the commissioning gate remains locked and cannot be released by a terminal
 command. The firmware commands the servo latch open at startup. Keep all
 actuators isolated for software verification; serial `stop` is not an
@@ -582,3 +582,22 @@ physical stop measurements. The firmware identity is
 unlock is provided. The earlier operator-reported approvals and full-duration
 virtual validation remain applicable as historical evidence, not verification
 of the new firmware or of driver-terminal waveforms.
+
+### Restricted 0.5 mm commissioning candidate
+
+The baseline `nucleo_g474re` environment remains the default and is flash-locked.
+The separate opt-in `nucleo_g474re_af_lowstroke` environment uses the same source
+and preserves default shadow mode, explicit authorization/start/arm, travel
+checks, E-stop latch, and normal braking. It permits only a fixed 0.5 mm stroke,
+15 s duration, and 5/5/10/5 us STEP/DIR timing with a 200 us minimum period.
+The existing 125 mm/s and 2000 mm/s^2 planner ceilings remain unchanged.
+Physical authorization and reservation require an already-valid home and
+commanded center (zero steps). No serial command widens this profile.
+The operator reports that Roman approved these timing and motion limits;
+the 0.5 mm test stroke was proposed by the operator. This is not independent
+measurement of waveform quality, carriage position, stopping performance or
+hardware safety. Target compilation and independent isolated-output verification
+are not established by host tests. The default firmware and commissioning
+candidate have different identities; the latter must not be used for motion
+before the responsible laboratory supervisor reviews the build and the actual
+first-motion procedure, including the hardware stop and restart response.

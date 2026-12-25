@@ -78,11 +78,11 @@ static uint32_t gpio_edge_count, step_level, dir_level;
 static uint8_t simulate_gpio_delay;
 static struct
 {
-    struct { uint8_t shadow_mode; float stroke_mm; } config;
+    struct { uint8_t shadow_mode; float stroke_mm; uint32_t duration_ms; } config;
     volatile practical_af_lifecycle_t lifecycle;
     volatile uint32_t fault_status;
     float raw_fourier_m;
-} g_practicalAdaptiveFourier = {{1U, 7.5f}, PRACTICAL_AF_IDLE, 0U, 0.0f};
+} g_practicalAdaptiveFourier = {{1U, 7.5f, 15000U}, PRACTICAL_AF_IDLE, 0U, 0.0f};
 
 static uint32_t __get_PRIMASK(void) { return 0U; }
 static void __disable_irq(void)
@@ -112,10 +112,6 @@ static uint8_t ClosedLoopActuatorIsActive(void) { return g_tim6TrajectoryOwner !
 static uint8_t ReturnToZeroIsActive(void) { return fake_return; }
 static uint8_t UpperLimitPressed(void) { return upper_limit; }
 static uint8_t LowerLimitPressed(void) { return lower_limit; }
-#define PhysicalCommissioningReady ProductionPhysicalCommissioningReady
-#include "stage101_gate.inc"
-#undef PhysicalCommissioningReady
-static uint8_t PhysicalCommissioningReady(void) { return commissioning_ready; }
 static uint8_t PendulumAngleSafetyReadyForMotion(void) { return g_pendulumAngleSafetyAvailable; }
 static uint8_t ActiveState(uint8_t on) { return on; }
 static void HAL_GPIO_WritePin(uint32_t port, uint32_t pin, uint8_t value)
@@ -170,6 +166,14 @@ static void ProcessPracticalAdaptiveFourierCommand(char *line)
 }
 
 #include "stage101_globals.inc"
+#define PhysicalCommissioningReady ProductionPhysicalCommissioningReady
+#include "stage101_gate.inc"
+#undef PhysicalCommissioningReady
+/* Existing tests use a mock gate; value 2 exercises actual production logic. */
+static uint8_t PhysicalCommissioningReady(void)
+{
+    return commissioning_ready == 2U ? ProductionPhysicalCommissioningReady() : commissioning_ready;
+}
 #include "stage101_functions.inc"
 #include "stage101_irq.inc"
 
@@ -435,7 +439,8 @@ static void physical_waveform_trial(float phase)
         uint32_t scheduled = base + i * 5000U;
         timer2.CNT = scheduled;
         g_practicalAdaptiveFourier.raw_fourier_m =
-            0.007288f * cosf((float)i * 0.055f + phase);
+            (g_practicalAdaptiveFourier.config.stroke_mm == 0.5f ? 0.0005f : 0.007288f) *
+            cosf((float)i * 0.055f + phase);
         VirtualLivePublish(scheduled, scheduled, i);
         if (i == 0U)
             next_tick = scheduled + timer6.ARR + 3U;
@@ -444,7 +449,8 @@ static void physical_waveform_trial(float phase)
             advance_timer(next_tick - timer2.CNT);
             ticks++;
             assert(g_positionSteps == -g_virtualDiagnosticState.position_steps);
-            assert(labs((long)g_positionSteps) <= 300L);
+            assert(labs((long)g_positionSteps) <=
+                   (long)floorf(g_practicalAdaptiveFourier.config.stroke_mm * 40.0f));
             assert(fabsf(g_virtualLiveVelocityMmS) <=
                    (float)g_virtualLiveTrajectory.limits.max_velocity_mm_s + 0.001f);
             assert(fabsf(g_virtualLiveAccelerationMmS2) <= 2000.1f);
@@ -1216,6 +1222,50 @@ int main(void)
     physical_exit();
     lower_limit = g_closedLoopFault = g_closedLoopFaultPending = 0U;
     normal_termination_plan_cleanup();
-    printf("physical mock waveform cases=3 gpio_edges=%lu\n", (unsigned long)gpio_edge_count);
+    /* Exercise the actual production/commissioning gate in both builds. */
+    commissioning_ready = 2U;
+    g_practicalAdaptiveFourier.config.shadow_mode = 1U;
+    g_practicalAdaptiveFourier.config.stroke_mm = 0.5f;
+    g_practicalAdaptiveFourier.config.duration_ms = 15000U;
+    guarded_line(default_timing);
+#if defined(AF_LOW_STROKE_COMMISSIONING) && AF_LOW_STROKE_COMMISSIONING == 1U
+    assert(ProductionPhysicalCommissioningReady());
+    g_practicalAdaptiveFourier.config.stroke_mm = 0.525f;
+    assert(!ProductionPhysicalCommissioningReady());
+    g_practicalAdaptiveFourier.config.stroke_mm = 0.5f;
+    g_practicalAdaptiveFourier.config.duration_ms = 30000U;
+    assert(!ProductionPhysicalCommissioningReady());
+    g_practicalAdaptiveFourier.config.duration_ms = 15000U;
+    g_virtualDiagnosticConfig.high_us = 4U;
+    assert(!ProductionPhysicalCommissioningReady());
+    g_virtualDiagnosticConfig.high_us = 5U;
+    g_virtualDiagnosticConfig.low_us = 4U;
+    assert(!ProductionPhysicalCommissioningReady());
+    g_virtualDiagnosticConfig.low_us = 5U;
+    g_virtualDiagnosticConfig.dir_setup_us = 9U;
+    assert(!ProductionPhysicalCommissioningReady());
+    g_virtualDiagnosticConfig.dir_setup_us = 10U;
+    g_virtualDiagnosticConfig.dir_hold_us = 4U;
+    assert(!ProductionPhysicalCommissioningReady());
+    g_virtualDiagnosticConfig.dir_hold_us = 5U;
+    g_virtualDiagnosticConfig.min_step_period_us = 199U;
+    assert(!ProductionPhysicalCommissioningReady());
+    g_virtualDiagnosticConfig.min_step_period_us = 200U;
+    g_practicalAdaptiveFourier.config.shadow_mode = 0U;
+    assert(!ProductionPhysicalCommissioningReady());
+    g_practicalAdaptiveFourier.config.shadow_mode = 1U;
+    g_homed = 1U;
+    g_travelSteps = 1000U;
+    g_positionSteps = 1;
+    guarded_line(physical_mode);
+    guarded_line(authorize);
+    assert(!g_afPhysicalAuthorized);
+    g_positionSteps = 0;
+    physical_waveform_trial(0.0f);
+    assert(labs((long)g_positionSteps) <= 20L);
+#else
+    assert(!ProductionPhysicalCommissioningReady());
+#endif
+    printf("physical mock waveform cases incl. profile checks gpio_edges=%lu\n", (unsigned long)gpio_edge_count);
     return 0;
 }
