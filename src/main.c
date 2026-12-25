@@ -43,7 +43,7 @@
 #define UART_TX_RING_SIZE 1024U
 #define CLOCK_WAIT_LOOPS 3000000U
 #define AF_COMMAND_SLACK_US 250U
-#define FIRMWARE_ID "stage10.2-estop-session-locked"
+#define FIRMWARE_ID "stage10.2-estop-reservation-locked"
 
 // Set to 1 for normal level-shifter outputs.
 // Set to 0 if your stage inverts logic.
@@ -2892,7 +2892,8 @@ static void VirtualStepDiagnosticStart(uint8_t live)
     af_virtual_config_t config = g_virtualDiagnosticConfig;
     v4_limits_t limits;
     int32_t initialSteps = 0;
-    if (g_virtualDiagnosticSession != 0U || !g_afTimingReady ||
+    if (EstopBlocked() != 0U || g_estopPending != 0U ||
+        g_virtualDiagnosticSession != 0U || !g_afTimingReady ||
         PracticalAfIsActive() != 0U || PivotMotionIsActive() != 0U ||
         ClosedLoopActuatorIsActive() != 0U || ReturnToZeroIsActive() != 0U ||
         g_parametricTestRunning != 0U || g_liveTelemetry != 0U || g_recording != 0U ||
@@ -2950,7 +2951,11 @@ static void VirtualStepDiagnosticStart(uint8_t live)
         config.max_command_age_us = 10500U;
     primask = __get_PRIMASK();
     __disable_irq();
-    if (g_tim6TrajectoryOwner != TIM6_TRAJECTORY_OWNER_NONE ||
+    /* The planner initialization above runs with interrupts enabled. An E-stop
+     * may have arrived since the command-entry check. Never reserve TIM6
+     * or reset the diagnostic fault state after that event. */
+    if (EstopBlocked() != 0U || g_estopPending != 0U ||
+        g_tim6TrajectoryOwner != TIM6_TRAJECTORY_OWNER_NONE ||
         g_closedLoopActuatorPhase != CLOSED_LOOP_PHASE_IDLE ||
         (TIM6->CR1 & TIM_CR1_CEN) != 0U || (TIM7->CR1 & TIM_CR1_CEN) != 0U ||
         ((live == 2U || live == 3U) &&
@@ -3097,7 +3102,10 @@ static void VirtualLivePublish(uint64_t scheduled, uint64_t measured, uint32_t i
     }
     primask = __get_PRIMASK();
     __disable_irq();
-    if (g_virtualLiveBrakeReason == 0U &&
+    /* Recheck the physical input/latch after planning, before publishing
+     * a new plan or marking the timer session running. */
+    if (EstopBlocked() == 0U && g_estopPending == 0U &&
+        g_virtualLiveBrakeReason == 0U &&
         (g_virtualLiveStarted == 0U || g_virtualDiagnosticRunning != 0U))
     {
         g_virtualLivePlans[slot] = plan;
@@ -8000,7 +8008,12 @@ static void ProcessLine(char *line)
     {
         /* Never retain a prior authorization after a rejected fresh request. */
         g_afPhysicalAuthorized = 0U;
-        if (g_afPhysicalRequested == 0U || PhysicalCommissioningReady() == 0U)
+        if (EstopBlocked() != 0U || g_estopPending != 0U)
+        {
+            g_afPhysicalRequested = 0U;
+            UartPrint("af authorize rejected: estop latched\r\n");
+        }
+        else if (g_afPhysicalRequested == 0U || PhysicalCommissioningReady() == 0U)
             UartPrint("af authorize rejected: physical mode or commissioning approval unavailable\r\n");
         else if (PracticalAfIsActive() != 0U || PivotMotionIsActive() != 0U ||
                  ClosedLoopActuatorIsActive() != 0U || ReturnToZeroIsActive() != 0U ||
@@ -8010,8 +8023,24 @@ static void ProcessLine(char *line)
             UartPrint("af authorize rejected: motion, timing, calibration, travel, sensor or switch interlock\r\n");
         else
         {
-            g_afPhysicalAuthorized = 1U;
-            UartPrint("af authorized: explicit start and arm still required\r\n");
+            /* Sensor polling above may be interrupted by E-stop. Commit
+             * authorization only if its prerequisites still hold. */
+            uint32_t primask = __get_PRIMASK();
+            uint8_t accepted;
+            __disable_irq();
+            accepted = EstopBlocked() == 0U && g_estopPending == 0U &&
+                       g_afPhysicalRequested != 0U && PhysicalCommissioningReady() != 0U &&
+                       PhysicalGeometryReady() != 0U && g_closedLoopFault == 0U &&
+                       g_pendulumAngleSafetyAvailable != 0U && g_angleZeroValid != 0U &&
+                       g_afTimingReady != 0U;
+            g_afPhysicalAuthorized = accepted;
+            if (accepted == 0U)
+                g_afPhysicalRequested = 0U;
+            if (primask == 0U)
+                __enable_irq();
+            UartPrint(accepted != 0U ?
+                      "af authorized: explicit start and arm still required\r\n" :
+                      "af authorize rejected: interlock changed during authorization\r\n");
         }
         return;
     }

@@ -1,7 +1,7 @@
 # Adaptive Fourier production shadow
 
 The current `nucleo_g474re` source identifies itself as
-`stage10.2-estop-session-locked`. It contains a physical STEP/DIR backend, but
+`stage10.2-estop-reservation-locked`. It contains a physical STEP/DIR backend, but
 the commissioning gate remains locked and cannot be released by a terminal
 command. The firmware commands the servo latch open at startup. Keep all
 actuators isolated for software verification; serial `stop` is not an
@@ -569,3 +569,16 @@ physical performance. The replay peaked at 122.262 mm/s, below both the
 agreed and the diagnostic's nominal 125 mm/s ceilings. The separate ideal
 6.325 us reversal counterexample became a 20 us virtual gap with a provisional
 20 us period and 1 us host ticks, not with the production 50 us tick.
+
+### E-stop interlock at authorization, timer reservation and plan publication
+
+The commissioning lock remains unchanged. This revision closes a software race
+window between the entry-time E-stop check and the interrupt-protected timer
+reservation, plan publication, or authorization assignment. It checks the
+input/latch again at each commit point. The targeted host tests inject an
+E-stop latch just before each critical section. These are mocked tests, not
+physical stop measurements. The firmware identity is
+`stage10.2-estop-reservation-locked`. No GPIO output test or new commissioning
+unlock is provided. The earlier operator-reported approvals and full-duration
+virtual validation remain applicable as historical evidence, not verification
+of the new firmware or of driver-terminal waveforms.

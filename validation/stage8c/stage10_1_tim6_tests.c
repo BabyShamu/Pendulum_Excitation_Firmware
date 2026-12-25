@@ -68,6 +68,7 @@ static char g_rxBuf[UART_RX_BUF_SIZE], uart_output[8192];
 static uint8_t fake_motion, fake_af, fake_return;
 static uint32_t legacy_timer_calls, normal_dispatch;
 static uint32_t owner_on_disable;
+static uint8_t estop_on_disable;
 static uint32_t af_command_dispatch;
 static uint32_t clear_pending_calls;
 static uint32_t waveform_max_irqs, waveform_max_short_streak;
@@ -86,6 +87,11 @@ static struct
 static uint32_t __get_PRIMASK(void) { return 0U; }
 static void __disable_irq(void)
 {
+    if (estop_on_disable != 0U)
+    {
+        g_estopLatched = g_estopPending = 1U;
+        estop_on_disable = 0U;
+    }
     if (owner_on_disable != 0U)
     {
         g_tim6TrajectoryOwner = owner_on_disable;
@@ -126,6 +132,7 @@ static void HAL_GPIO_WritePin(uint32_t port, uint32_t pin, uint8_t value)
         *level = value;
     }
 }
+static uint8_t EstopBlocked(void) { return g_estopLatched; }
 static uint8_t EstopTryStepHigh(void)
 {
     HAL_GPIO_WritePin(STEP_PORT, STEP_PIN, ActiveState(1U));
@@ -779,6 +786,14 @@ int main(void)
            g_tim6TrajectoryOwner == TIM6_TRAJECTORY_OWNER_SINE);
     assert((timer6.CR1 & TIM_CR1_CEN) == 0U);
     g_tim6TrajectoryOwner = TIM6_TRAJECTORY_OWNER_NONE;
+    /* E-stop arrives just before the interrupt-protected timer reservation. */
+    estop_on_disable = 1U;
+    guarded_line(start);
+    assert(g_estopLatched && g_estopPending);
+    assert(!g_virtualDiagnosticSession && !g_virtualDiagnosticRunning);
+    assert(g_tim6TrajectoryOwner == TIM6_TRAJECTORY_OWNER_NONE);
+    assert((timer6.CR1 & TIM_CR1_CEN) == 0U);
+    g_estopLatched = g_estopPending = 0U;
     g_practicalAdaptiveFourier.config.shadow_mode = 0U;
     guarded_line(live);
     assert(!g_virtualDiagnosticSession);
@@ -1087,6 +1102,23 @@ int main(void)
     receive_line("af arm\r\n");
     assert(g_practicalAdaptiveFourier.lifecycle == PRACTICAL_AF_ARMED_SHADOW &&
            strstr(uart_output, "af arm"));
+    /* E-stop arrives during planning, before publication can start TIM6.
+     * Mock latch only, so the assertion tests the final guard independently
+     * of the E-stop callback's separate cancellation logic. */
+    estop_on_disable = 1U;
+    VirtualLivePublish(timer2.CNT, timer2.CNT, 0U);
+    assert(g_estopLatched && g_estopPending);
+    assert(!g_virtualLivePlanValid[0] && !g_virtualLivePlanValid[1]);
+    assert(!g_virtualDiagnosticRunning && !(timer6.CR1 & TIM_CR1_CEN));
+    /* Model cleanup/explicit restart for subsequent independent tests. */
+    g_estopLatched = g_estopPending = 0U;
+    practical_af_stop(&g_practicalAdaptiveFourier);
+    VirtualStepDiagnosticStop();
+    receive_line("af vexit\r\n");
+    receive_line("\r\n");
+    receive_line("af vlive\r\n");
+    receive_line("af start\r\n");
+    receive_line("af arm\r\n");
     VirtualLivePublish(timer2.CNT, timer2.CNT, 0U);
     for (uint32_t i = 0U; i < 100U; i++)
         advance_timer(50U);
@@ -1131,6 +1163,13 @@ int main(void)
     g_travelSteps = 1000U;
     g_stepsPerMm = 40.0f;
     g_positionSteps = 0;
+    guarded_line(physical_mode);
+    estop_on_disable = 1U;
+    guarded_line(authorize);
+    assert(g_estopLatched && g_estopPending);
+    assert(!g_afPhysicalAuthorized && !g_afPhysicalRequested);
+    assert(!g_virtualDiagnosticSession);
+    g_estopLatched = g_estopPending = 0U;
     guarded_line(physical_mode);
     guarded_line(authorize);
     assert(g_afPhysicalAuthorized);
