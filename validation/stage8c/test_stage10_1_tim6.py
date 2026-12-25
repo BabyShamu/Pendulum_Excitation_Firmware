@@ -25,6 +25,25 @@ def test_virtual_scheduler_reversal_and_faults(tmp_path):
     compile_and_run(tmp_path, ROOT / "validation" / "stage8c" / "stage10_1_virtual_tests.c", [])
 
 
+def test_actual_estop_monitor(tmp_path):
+    source = (ROOT / "src" / "main.c").read_text(encoding="utf-8")
+    start = source.index("static void EstopTrip(void)\n{")
+    end = source.index("\nvoid SysTick_Handler(void)\n{", start)
+    (tmp_path / "stage101_estop.inc").write_text(source[start:end], encoding="utf-8")
+    start = source.index("static uint8_t StepOne(uint32_t hz, uint8_t stopUpper, uint8_t stopLower)\n{")
+    end = source.index("\nstatic void ClosedLoopTimerScheduleUs", start)
+    (tmp_path / "stage101_estop_step.inc").write_text(source[start:end], encoding="utf-8")
+    start = source.index("static uint8_t CompleteHome(uint32_t spanSteps)\n{")
+    end = source.index("\nstatic void Home(void)\n{", start)
+    (tmp_path / "stage101_estop_home.inc").write_text(source[start:end], encoding="utf-8")
+    line = source.index("static void ProcessLine(char *line)\n{")
+    start = source.index('    if (strcmp(line, "estop status") == 0)\n', line)
+    end = source.index("\n    if (g_virtualDiagnosticSession != 0U)\n", start)
+    (tmp_path / "stage101_estop_commands.inc").write_text(source[start:end], encoding="utf-8")
+    compile_and_run(tmp_path, ROOT / "validation" / "stage8c" / "stage10_estop_tests.c",
+                    [tmp_path])
+
+
 def test_actual_virtual_tim6_and_command_guard(tmp_path):
     source = (ROOT / "src" / "main.c").read_text(encoding="utf-8")
     start = source.index("typedef struct\n{\n    uint32_t time_us;\n    int32_t position_steps;\n    af_virtual_edge_t edge;\n} VirtualDiagnosticEdge;")

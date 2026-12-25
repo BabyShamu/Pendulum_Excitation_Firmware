@@ -28,6 +28,10 @@
 #define LOWER_LIMIT_PORT GPIOA
 #define LOWER_LIMIT_PIN  GPIO_PIN_9
 
+// Software monitoring only: NC contact to ground, open circuit is active.
+#define ESTOP_PORT GPIOA
+#define ESTOP_PIN GPIO_PIN_6
+
 // NUCLEO LD2 LED
 #define LED_PORT  GPIOA
 #define LED_PIN   GPIO_PIN_5
@@ -39,7 +43,7 @@
 #define UART_TX_RING_SIZE 1024U
 #define CLOCK_WAIT_LOOPS 3000000U
 #define AF_COMMAND_SLACK_US 250U
-#define FIRMWARE_ID "stage10.2-preflight-locked"
+#define FIRMWARE_ID "stage10.2-estop-monitor-locked"
 
 // Set to 1 for normal level-shifter outputs.
 // Set to 0 if your stage inverts logic.
@@ -120,6 +124,7 @@
 #define STEP_STOP_REASON_ANGLE_SENSOR     3U
 #define STEP_STOP_REASON_PENDULUM_ANGLE   4U
 #define STEP_STOP_REASON_INVALID_RATE     5U
+#define STEP_STOP_REASON_ESTOP            6U
 #define CLOSED_LOOP_PHASE_IDLE           0U
 #define CLOSED_LOOP_PHASE_DIR_SETUP      1U
 #define CLOSED_LOOP_PHASE_STEP_HIGH      2U
@@ -478,6 +483,9 @@ static float g_parametricClosedLoopPhaseSin = PARAMETRIC_TEST_PHASE_SIN;
 static volatile uint8_t g_closedLoopActuatorPhase = 0U;
 static volatile uint8_t g_closedLoopFault = 0U;
 static volatile uint8_t g_closedLoopFaultPending = 0U;
+static volatile uint8_t g_estopLatched = 1U;
+static volatile uint8_t g_estopPending = 1U;
+static volatile uint32_t g_estopGeneration = 0U;
 static volatile uint8_t g_pendulumAngleSafetyAvailable = 0U;
 static uint32_t g_pendulumAngleSafetyLastPollMs = 0U;
 static float g_targetReachedDeg = 0.0f;
@@ -664,6 +672,113 @@ static uint8_t g_upperLimitDebounced = 0U;
 static uint8_t g_lowerLimitDebounced = 0U;
 static uint32_t g_upperLimitCandidateSinceMs = 0U;
 static uint32_t g_lowerLimitCandidateSinceMs = 0U;
+
+static void EstopTrip(void)
+{
+    if (g_estopLatched == 0U)
+    {
+        g_estopGeneration++;
+        g_estopPending = 1U;
+    }
+    g_estopLatched = 1U;
+    g_homed = 0U;
+    g_afPhysicalAuthorized = 0U;
+    g_afPhysicalRequested = 0U;
+    g_virtualLivePlanValid[0] = g_virtualLivePlanValid[1] = 0U;
+    TIM6->CR1 &= ~TIM_CR1_CEN;
+    TIM7->CR1 &= ~TIM_CR1_CEN;
+    HAL_GPIO_WritePin(STEP_PORT, STEP_PIN, ActiveState(0U));
+}
+
+static uint8_t EstopBlocked(void)
+{
+    if (HAL_GPIO_ReadPin(ESTOP_PORT, ESTOP_PIN) != GPIO_PIN_RESET ||
+        __HAL_GPIO_EXTI_GET_IT(ESTOP_PIN) != 0U)
+        EstopTrip();
+    return g_estopLatched;
+}
+
+static uint8_t EstopTryStepHigh(void)
+{
+    uint32_t primask = __get_PRIMASK();
+    uint8_t allowed;
+    __disable_irq();
+    allowed = EstopBlocked() == 0U;
+    if (allowed != 0U)
+        HAL_GPIO_WritePin(STEP_PORT, STEP_PIN, ActiveState(1U));
+    if (primask == 0U)
+        __enable_irq();
+    return allowed;
+}
+
+static void EstopService(void)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    if (g_estopPending == 0U)
+    {
+        if (primask == 0U)
+            __enable_irq();
+        return;
+    }
+    g_estopPending = 0U;
+    if (g_afPhysicalOutput != 0U)
+    {
+        PhysicalEmergencyStop(256U);
+        practical_af_fault(&g_practicalAdaptiveFourier, ADAPTIVE_PLL_INPUT_REJECTED);
+    }
+    else
+    {
+        if (g_tim6TrajectoryOwner == TIM6_TRAJECTORY_OWNER_VIRTUAL_DIAGNOSTIC)
+        {
+            g_virtualDiagnosticState.fault = AF_VIRTUAL_INVALID_INPUT;
+            g_virtualDiagnosticEnd = 3U;
+            VirtualStepDiagnosticStop();
+        }
+        if (PracticalAfIsActive() != 0U)
+            practical_af_fault(&g_practicalAdaptiveFourier, ADAPTIVE_PLL_INPUT_REJECTED);
+    }
+    TIM6->CR1 &= ~TIM_CR1_CEN;
+    TIM6->SR = 0U;
+    HAL_NVIC_ClearPendingIRQ(TIM6_DAC_IRQn);
+    g_tim6TrajectoryOwner = TIM6_TRAJECTORY_OWNER_NONE;
+    g_closedLoopActuatorPhase = CLOSED_LOOP_PHASE_IDLE;
+    TIM7->CR1 &= ~TIM_CR1_CEN;
+    TIM7->SR = 0U;
+    HAL_NVIC_ClearPendingIRQ(TIM7_DAC_IRQn);
+    g_manualStepPulseHigh = 0U;
+    g_manualMotionDirection = 0U;
+    g_manualMotionStopPending = MANUAL_STOP_REASON_NONE;
+    g_homingActive = 0U;
+    g_run = 0U;
+    g_sineRunning = 0U;
+    g_parametricRunning = 0U;
+    g_parametricV2Enabled = 0U;
+    g_parametricV2SpeedHz = 0.0f;
+    g_v2TestRunning = 0U;
+    g_parametricTestRunning = 0U;
+    g_parametricClosedLoopRunning = 0U;
+    g_parametricClosedLoopExperimentMode = 0U;
+    g_phaseTrackedSineRunning = 0U;
+    g_arv2Running = 0U;
+    g_returnToZeroState = RETURN_TO_ZERO_IDLE;
+    g_parametricV2TargetSteps = g_positionSteps;
+    g_parametricClosedLoopTargetSteps = g_positionSteps;
+    if (primask == 0U)
+        __enable_irq();
+    UartPrint("estop latched: software monitoring only; home invalid\r\n");
+}
+
+void EXTI9_5_IRQHandler(void)
+{
+    if (__HAL_GPIO_EXTI_GET_IT(ESTOP_PIN) != 0U)
+    {
+        __HAL_GPIO_EXTI_CLEAR_IT(ESTOP_PIN);
+        g_estopGeneration++;
+        g_estopPending = 1U;
+        EstopTrip();
+    }
+}
 
 void SysTick_Handler(void)
 {
@@ -926,6 +1041,7 @@ int main(void)
     while (1)
     {
         UartTxKick();
+        EstopService();
         (void)PendulumAngleSafetyPoll(PivotMotionIsActive() ||
                                      (g_afPhysicalOutput != 0U &&
                                       g_virtualDiagnosticRunning != 0U));
@@ -1858,7 +1974,7 @@ static uint8_t PendulumAngleSafetyPoll(uint8_t motionActive)
     uint32_t now = HAL_GetTick();
     uint32_t sampleAgeMs;
 
-    if (g_closedLoopFault != 0U)
+    if (EstopBlocked() != 0U || g_closedLoopFault != 0U)
     {
         g_pendulumAngleSafetyAvailable = 0U;
         return 0U;
@@ -2066,6 +2182,8 @@ static const char *StepStopReasonName(uint8_t reason)
             return "angle_sensor_unavailable";
         case STEP_STOP_REASON_PENDULUM_ANGLE:
             return "pendulum_angle_target";
+        case STEP_STOP_REASON_ESTOP:
+            return "estop_latched";
         default:
             return "invalid_or_interlocked";
     }
@@ -2076,6 +2194,11 @@ static uint8_t StepOne(uint32_t hz, uint8_t stopUpper, uint8_t stopLower)
     uint32_t halfUs;
 
     g_stepStopReason = STEP_STOP_REASON_NONE;
+    if (EstopBlocked() != 0U)
+    {
+        g_stepStopReason = STEP_STOP_REASON_ESTOP;
+        return 0U;
+    }
     if (hz == 0U)
     {
         g_stepStopReason = STEP_STOP_REASON_INVALID_RATE;
@@ -2096,6 +2219,7 @@ static uint8_t StepOne(uint32_t hz, uint8_t stopUpper, uint8_t stopLower)
     if (PendulumAngleSafetyPoll(1U) == 0U)
     {
         g_stepStopReason =
+            g_estopLatched != 0U ? STEP_STOP_REASON_ESTOP :
             (g_closedLoopFault == 0U && g_latestAngleSampleValid != 0U &&
              fabsf(g_latestAngleRelativeDeg) >= PENDULUM_ANGLE_LIMIT_DEG)
                 ? STEP_STOP_REASON_PENDULUM_ANGLE
@@ -2119,7 +2243,11 @@ static uint8_t StepOne(uint32_t hz, uint8_t stopUpper, uint8_t stopLower)
         halfUs = 2U;
     }
 
-    HAL_GPIO_WritePin(STEP_PORT, STEP_PIN, ActiveState(1U));
+    if (EstopTryStepHigh() == 0U)
+    {
+        g_stepStopReason = STEP_STOP_REASON_ESTOP;
+        return 0U;
+    }
     DelayUs(halfUs);
     HAL_GPIO_WritePin(STEP_PORT, STEP_PIN, ActiveState(0U));
     DelayUs(halfUs);
@@ -2380,7 +2508,8 @@ static uint32_t PhysicalApplyEdge(af_virtual_edge_t edge, uint32_t commandUs,
         labs((long)motorSteps - (long)g_positionSteps) != 1L ||
         ((motorSteps > g_positionSteps) != (g_dir == DIR_UP)))
         return 32U;
-    HAL_GPIO_WritePin(STEP_PORT, STEP_PIN, ActiveState(1U));
+    if (EstopTryStepHigh() == 0U)
+        return 16U;
     g_virtualDiagnosticState.last_rise_us = TIM2->CNT;
     g_afPhysicalStepHigh = 1U;
     g_positionSteps = motorSteps;
@@ -3321,7 +3450,11 @@ static void ParametricV2OnTimer(void)
         g_parametricV2SpeedHz = fmaxf(PARAMETRIC_V2_START_HZ,
                                      g_parametricV2SpeedHz - accelIncrement);
     }
-    HAL_GPIO_WritePin(STEP_PORT, STEP_PIN, ActiveState(1U));
+    if (EstopTryStepHigh() == 0U)
+    {
+        ClosedLoopActuatorStop();
+        return;
+    }
     g_closedLoopActuatorPhase = CLOSED_LOOP_PHASE_STEP_HIGH;
     ClosedLoopTimerScheduleUs(CLOSED_LOOP_STEP_PULSE_US);
 }
@@ -3395,7 +3528,11 @@ static void ClosedLoopActuatorOnTimer(void)
         return;
     }
 
-    HAL_GPIO_WritePin(STEP_PORT, STEP_PIN, ActiveState(1U));
+    if (EstopTryStepHigh() == 0U)
+    {
+        ClosedLoopActuatorStop();
+        return;
+    }
     g_closedLoopStepHighCount++;
     g_closedLoopActuatorPhase = CLOSED_LOOP_PHASE_STEP_HIGH;
     ClosedLoopTimerScheduleUs(CLOSED_LOOP_STEP_PULSE_US);
@@ -3729,7 +3866,11 @@ static void ManualStepTimerOnTimer(void)
         return;
     }
 
-    HAL_GPIO_WritePin(STEP_PORT, STEP_PIN, ActiveState(1U));
+    if (EstopTryStepHigh() == 0U)
+    {
+        ManualStepTimerStopFromIsr(MANUAL_STOP_REASON_INTERLOCK);
+        return;
+    }
     g_manualStepPulseHigh = 1U;
 }
 
@@ -3767,6 +3908,24 @@ static void Jog(uint8_t dir, uint32_t steps)
     UartPrint("jog complete\r\n");
 }
 
+static uint8_t CompleteHome(uint32_t spanSteps)
+{
+    uint32_t primask = __get_PRIMASK();
+    uint8_t completed;
+    __disable_irq();
+    completed = EstopBlocked() == 0U;
+    if (completed != 0U)
+    {
+        g_travelSteps = spanSteps;
+        g_positionSteps = 0;
+        g_homed = 1U;
+    }
+    g_homingActive = 0U;
+    if (primask == 0U)
+        __enable_irq();
+    return completed;
+}
+
 static void Home(void)
 {
     uint32_t lowerSteps = 0U;
@@ -3800,6 +3959,12 @@ static void Home(void)
     {
         if (PendulumAngleSafetyPoll(1U) == 0U)
         {
+            if (g_estopLatched != 0U)
+            {
+                g_homingActive = 0U;
+                UartPrint("homing stopped: estop latched\r\n");
+                return;
+            }
             if (g_closedLoopFault == 0U && g_homingActive == 0U)
             {
                 UartPrint("homing stopped: pendulum angle target reached\r\n");
@@ -3845,6 +4010,12 @@ static void Home(void)
     {
         if (PendulumAngleSafetyPoll(1U) == 0U)
         {
+            if (g_estopLatched != 0U)
+            {
+                g_homingActive = 0U;
+                UartPrint("homing stopped: estop latched\r\n");
+                return;
+            }
             if (g_closedLoopFault == 0U && g_homingActive == 0U)
             {
                 UartPrint("homing stopped: pendulum angle target reached\r\n");
@@ -3898,6 +4069,12 @@ static void Home(void)
     {
         if (PendulumAngleSafetyPoll(1U) == 0U)
         {
+            if (g_estopLatched != 0U)
+            {
+                g_homingActive = 0U;
+                UartPrint("homing stopped: estop latched\r\n");
+                return;
+            }
             if (g_closedLoopFault == 0U && g_homingActive == 0U)
             {
                 UartPrint("homing stopped: pendulum angle target reached\r\n");
@@ -3912,6 +4089,12 @@ static void Home(void)
         }
         if (StepOne(HOMING_SPEED_HZ, 0U, 1U) == 0U)
         {
+            if (g_estopLatched != 0U)
+            {
+                g_homingActive = 0U;
+                UartPrint("homing stopped: estop latched\r\n");
+                return;
+            }
             if (g_closedLoopFault != 0U)
             {
                 return;
@@ -3929,10 +4112,11 @@ static void Home(void)
         ReportSwitchChanges();
     }
 
-    g_travelSteps = spanSteps;
-    g_positionSteps = 0;
-    g_homed = 1U;
-    g_homingActive = 0U;
+    if (CompleteHome(spanSteps) == 0U)
+    {
+        UartPrint("homing stopped: estop latched\r\n");
+        return;
+    }
     UartPrint("homing complete: midpoint reached\r\n");
     UartPrint("event: type=homing_completed\r\n");
 }
@@ -5374,6 +5558,7 @@ static void PrintHelp(void)
     UartPrint("  home | go_zero | scale <steps/mm> | accel [steps/s2] | trajectory_speed [steps/s]\r\n");
     UartPrint("SENSORS AND SAFETY:\r\n");
     UartPrint("  angle | zero | switches | stop\r\n");
+    UartPrint("  estop status | estop ack (software monitoring only)\r\n");
     UartPrint("  help <controllers|diagnostics|motion|configuration|sensors|latch|telemetry|maintenance|safety>\r\n");
     UartPrint("  maint <id> <status|config|switches|angle|home|zero|manual_up|manual_down|manual_keepalive_up|manual_keepalive_down|manual_stop|latch_hold|latch_open|latch_status>\r\n");
     UartPrint("  maint <id> fault_clear - validate and clear a latched closed-loop fault\r\n");
@@ -5435,6 +5620,7 @@ static void PrintHelpCategory(const char *category)
     {
         UartPrint("SAFETY AND MAINTENANCE\r\n");
         UartPrint("stop - stop active motion and telemetry; faults remain latched\r\n");
+        UartPrint("estop status | estop ack - software monitor; not an independent E-stop\r\n");
         UartPrint("maint <id> fault_clear|status|config|home|switches|angle\r\n");
         UartPrint("maint <id> config - correlated motor trajectory configuration report\r\n");
         return;
@@ -7572,6 +7758,57 @@ static void ProcessLine(char *line)
         return;
     }
 
+    if (strcmp(line, "estop status") == 0)
+    {
+        char msg[100];
+        (void)EstopBlocked();
+        snprintf(msg, sizeof(msg),
+                 "estop input=%s latched=%u home=%u monitor=software_only\r\n",
+                 HAL_GPIO_ReadPin(ESTOP_PORT, ESTOP_PIN) == GPIO_PIN_RESET ? "released" : "open",
+                 (unsigned int)g_estopLatched, (unsigned int)g_homed);
+        UartPrint(msg);
+        return;
+    }
+    if (strcmp(line, "estop ack") == 0)
+    {
+        uint32_t primask, generation;
+        uint8_t accepted, wasLatched;
+        (void)EstopBlocked();
+        primask = __get_PRIMASK();
+        __disable_irq();
+        wasLatched = g_estopLatched;
+        generation = g_estopGeneration;
+        if (wasLatched != 0U)
+            g_estopPending = 1U;
+        if (primask == 0U)
+            __enable_irq();
+        EstopService();
+        primask = __get_PRIMASK();
+        __disable_irq();
+        accepted = wasLatched != 0U &&
+                   HAL_GPIO_ReadPin(ESTOP_PORT, ESTOP_PIN) == GPIO_PIN_RESET &&
+                   __HAL_GPIO_EXTI_GET_IT(ESTOP_PIN) == 0U &&
+                   g_estopGeneration == generation &&
+                   g_estopPending == 0U;
+        if (accepted != 0U)
+            g_estopLatched = 0U;
+        if (primask == 0U)
+            __enable_irq();
+        UartPrint(wasLatched == 0U ? "estop ack rejected: no latched fault\r\n" :
+                  accepted != 0U ?
+                  "estop acknowledged: home required; explicit restart required\r\n" :
+                  "estop ack rejected: input open or event pending\r\n");
+        return;
+    }
+
+    if ((strcmp(line, "af start") == 0 || strcmp(line, "af arm") == 0 ||
+         strcmp(line, "af vtest") == 0 || strcmp(line, "af vlive") == 0 ||
+         strcmp(line, "af pcheck") == 0) && EstopBlocked() != 0U)
+    {
+        UartPrint("af rejected: estop latched; explicit acknowledgement required\r\n");
+        return;
+    }
+
     if (g_virtualDiagnosticSession != 0U)
     {
         if (strcmp(line, "af vstop") == 0 || strcmp(line, "stop") == 0 ||
@@ -8907,6 +9144,15 @@ static void GPIO_Init(void)
     GPIO_InitStruct.Pull = GPIO_PULLUP;
     GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
     HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+    GPIO_InitStruct.Pin = ESTOP_PIN;
+    GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING;
+    GPIO_InitStruct.Pull = GPIO_PULLUP;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(ESTOP_PORT, &GPIO_InitStruct);
+    __HAL_GPIO_EXTI_CLEAR_IT(ESTOP_PIN);
+    HAL_NVIC_SetPriority(EXTI9_5_IRQn, 0U, 0U);
+    HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
 
     // USART2 pins: PA2 (TX), PA3 (RX)
     GPIO_InitStruct.Pin = GPIO_PIN_2 | GPIO_PIN_3;

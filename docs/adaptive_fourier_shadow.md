@@ -1,6 +1,6 @@
 # Adaptive Fourier production shadow
 
-The `nucleo_g474re` build reports `stage10.2-preflight-locked`. It contains a
+The `nucleo_g474re` build reports `stage10.2-estop-monitor-locked`. It contains a
 physical STEP/DIR backend, but its commissioning gate is locked and cannot be
 released by a terminal command. It is not an actuator interlock: independently isolate
 the stepper, latch, magnet and any other applicable actuators before upload,
@@ -11,20 +11,26 @@ independently verified emergency stop.
 
 ## Motor power interruption and restart
 
-The operator reports that the physical E-stop independently removes stepper
-motor power while the STM32 and PuTTY remain powered. The operator clarified
-that motor power returns immediately when the E-stop is released, with no
-separate restart action. Roman's earlier approval of experimental work does not
-establish approval of this new physical controller. The operator also reports a mechanical bolt
-that limits carriage fall. The bolt's holding capability and suitability for
-the load and stopping conditions still require confirmation before physical
-commissioning.
+The operator reports that the button's COM and NC contacts are connected to
+GND and PA6 (D12), respectively. Independent motor-power interruption is not
+connected. The operator reports a mechanical bolt that supports the unpowered
+carriage, which can fall onto it; its suitability for an interrupted moving
+load remains unverified. Roman's earlier approval of experimental work does
+not establish approval of this physical controller.
 
-No motor-power or E-stop feedback input has been identified in this firmware.
-Consequently, a motor-power interruption does not itself cancel a firmware
-trajectory or invalidate `g_homed`: emitted STEP pulses can advance the
-commanded count even when the motor is unpowered. Restoring motor power while
-the controller is still issuing pulses could produce unexpected motion.
+PA6 uses an internal pull-up: LOW means the NC contact is closed; HIGH means
+the contact is open or the wire is disconnected. An open event latches a
+software fault, cuts the STEP output, cancels trajectories and authorization,
+and invalidates home. The fault also starts latched after every MCU reset.
+Releasing the button does not clear it. `estop ack` succeeds only when the
+input is LOW and no event is pending; it does not restore home or motion.
+
+This is **software monitoring only**, not an independent E-stop or a motor
+power monitor. A short to ground, welded contact, MCU failure, or independent
+motor-power interruption may not be detected. In particular, motor-power loss
+does not itself cancel a trajectory or invalidate `g_homed`: emitted STEP
+pulses can advance the commanded count while the motor is unpowered. Restoring
+motor power while the controller is still issuing pulses could produce motion.
 The displayed commanded position and home state must therefore not be treated
 as trustworthy after any motor-power interruption. The physical Adaptive
 Fourier backend remains locked. Legacy motion paths are not covered by that
@@ -45,7 +51,7 @@ but must still prevent unexpected restart and ensure fresh position validity.
 
 The resulting production integration must cancel active and pending
 trajectories, inhibit further STEP output, latch the fault, clear physical
-authorization and invalidate homing on lost or unknown feedback. It must cover
+authorization and invalidate homing on lost or unknown motor-power feedback. It must cover
 blocking homing as well as interrupt-driven motion. Restoration must not
 resume motion or validate the old commanded position: after the hardware and
 load are confirmed safe, require deliberate fault acknowledgement, a successful
@@ -57,6 +63,47 @@ invalidate home. Host mocks exercise those behaviors and reject a new
 physical authorization after conditions are restored but before home is
 re-established. This does not detect an unobserved power interruption and is
 not a replacement for a hardware-bound gate.
+
+### Non-actuating PA6 monitor check
+
+The button does not remove motor power. Before upload or reset, independently
+isolate **all** actuators, including the servo latch, and secure the vertical
+load with suitable support. The existing firmware commands the servo latch
+open at startup even if the PA6 input is open. Do not rely on the button,
+software or the bolt alone for isolation or load retention.
+
+Using the `nucleo_g474re` environment, use VS Code's PlatformIO **Build**
+button, then its **Upload** button manually. Connect PuTTY at 115200 baud,
+8-N-1, no flow control. The startup identity must be
+`stage10.2-estop-monitor-locked`. This build starts latched even if the button
+is released. With the button released, send:
+
+```
+estop status
+estop ack
+estop status
+```
+
+The first status reports `input=released latched=1 home=0`; acknowledgement
+reports `estop acknowledged: home required; explicit restart required`, and
+the second status reports `input=released latched=0 home=0`. An
+`estop latched` event may also be printed while the pending stop is serviced.
+
+Press and hold the button, then send `estop status` and `estop ack`. Expect
+`input=open latched=1 home=0` and `estop ack rejected: input open or event
+pending`. Release the button: status must show `input=released latched=1
+home=0`. Send `estop ack`; the acknowledgement above must appear and status
+must then show `latched=0 home=0`. Releasing alone must never clear the latch.
+
+To check an open circuit, power down the STM32 before disconnecting the PA6
+signal wire. Power it back up with the wire open: `estop status` must show
+`input=open latched=1 home=0`, and `estop ack` must be rejected. Power down
+again before restoring the wiring. Finally, start the MCU with the button
+pressed and confirm the same open/latched status and rejected acknowledgement.
+After releasing it, acknowledge explicitly and verify `home=0`.
+
+These are input-monitor checks only. They do not prove physical stopping,
+driver-terminal timing, motor-power interruption, or independent safety.
 
 Use PuTTY at 115200 baud, 8-N-1, with no flow control. With the pendulum
 stationary, run `zero`. Configuration is changed while shadow is idle:

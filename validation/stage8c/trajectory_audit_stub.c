@@ -33,6 +33,8 @@ static uint8_t LowerLimitPressed(void) { return lower_limit; }
 static uint8_t ActiveState(uint8_t on) { return on; }
 static void HAL_GPIO_WritePin(int port, int pin, int state)
 { (void)port; (void)pin; (void)state; }
+static uint8_t EstopTryStepHigh(void)
+{ HAL_GPIO_WritePin(STEP_PORT, STEP_PIN, ActiveState(1U)); return 1U; }
 static void ClosedLoopTimerScheduleUs(uint32_t value) { scheduled_us = value; }
 static void ClosedLoopActuatorStop(void)
 { g_closedLoopActuatorPhase = CLOSED_LOOP_PHASE_IDLE; scheduled_us = 0; }

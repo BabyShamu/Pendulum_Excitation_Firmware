@@ -125,6 +125,11 @@ static void HAL_GPIO_WritePin(uint32_t port, uint32_t pin, uint8_t value)
         *level = value;
     }
 }
+static uint8_t EstopTryStepHigh(void)
+{
+    HAL_GPIO_WritePin(STEP_PORT, STEP_PIN, ActiveState(1U));
+    return 1U;
+}
 static void ParametricV2OnTimer(void) { legacy_timer_calls++; }
 static void ClosedLoopActuatorOnTimer(void) { legacy_timer_calls++; }
 static void VirtualStepDiagnosticOnTimer(void);
