@@ -39,7 +39,7 @@
 #define UART_TX_RING_SIZE 1024U
 #define CLOCK_WAIT_LOOPS 3000000U
 #define AF_COMMAND_SLACK_US 250U
-#define FIRMWARE_ID "stage10.2-physical-locked"
+#define FIRMWARE_ID "stage10.2-restart-locked"
 
 // Set to 1 for normal level-shifter outputs.
 // Set to 0 if your stage inverts logic.
@@ -2216,6 +2216,11 @@ static void VirtualStepDiagnosticStop(void)
         g_afPhysicalAuthorized = 0U;
         g_afPhysicalBraking = 0U;
         g_afPhysicalRequested = 0U;
+        /* A fault can interrupt a STEP pulse or lose motor/position validity.
+         * Keep the commanded count for diagnostics, but require a new home. */
+        if (g_virtualDiagnosticEnd == 3U || g_virtualDiagnosticState.fault != AF_VIRTUAL_OK)
+            g_homed = 0U;
+        g_virtualLivePlanValid[0] = g_virtualLivePlanValid[1] = 0U;
     }
     g_virtualDiagnosticRunning = 0U;
     if (primask == 0U)

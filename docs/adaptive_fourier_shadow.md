@@ -1,6 +1,6 @@
 # Adaptive Fourier production shadow
 
-The `nucleo_g474re` build reports `stage10.2-physical-locked`. It contains a
+The `nucleo_g474re` build reports `stage10.2-restart-locked`. It contains a
 physical STEP/DIR backend, but its commissioning gate is locked and cannot be
 released by a terminal command. It is not an actuator interlock: independently isolate
 the stepper, latch, magnet and any other applicable actuators before upload,
@@ -12,9 +12,10 @@ independently verified emergency stop.
 ## Motor power interruption and restart
 
 The operator reports that the physical E-stop independently removes stepper
-motor power while the STM32 and PuTTY remain powered; motor power is restored
-only after a manual reset. Roman has reviewed the workbench and approved
-continuation of experimental work. The operator also reports a mechanical bolt
+motor power while the STM32 and PuTTY remain powered. The operator clarified
+that motor power returns immediately when the E-stop is released, with no
+separate restart action. Roman's earlier approval of experimental work does not
+establish approval of this new physical controller. The operator also reports a mechanical bolt
 that limits carriage fall. The bolt's holding capability and suitability for
 the load and stopping conditions still require confirmation before physical
 commissioning.
@@ -36,9 +37,11 @@ including loss during idle and homing. One candidate is an electrically
 appropriate, fail-closed, latched power-good signal; its circuit, source,
 voltage, polarity and GPIO are not yet specified. It must detect relevant
 interruptions until the firmware has recorded them, and cannot replace the
-independent E-stop. Verify whether the existing manual-reset circuit also
-prevents drive motion on restoration while STEP commands remain active; if it
-does not, a separately reviewed hardware restart inhibit is required.
+independent E-stop. A separately reviewed restart-inhibit arrangement must
+prevent unexpected motion on restoration, including while STEP commands remain
+pending. Do not accept a terminal acknowledgement as hardware feedback. An
+alternative hardware design can be reviewed without assuming a new MCU GPIO,
+but must still prevent unexpected restart and ensure fresh position validity.
 
 The resulting production integration must cancel active and pending
 trajectories, inhibit further STEP output, latch the fault, clear physical
@@ -46,8 +49,14 @@ authorization and invalidate homing on lost or unknown feedback. It must cover
 blocking homing as well as interrupt-driven motion. Restoration must not
 resume motion or validate the old commanded position: after the hardware and
 load are confirmed safe, require deliberate fault acknowledgement, a successful
-new home, and a fresh physical authorization and start. These are requirements,
-not behavior implemented by the current locked build.
+new home, and a fresh physical authorization and start. The current locked
+build now clears both pending live plans whenever the physical session stops
+and invalidates `g_homed` after an abnormal physical stop, preserving the
+commanded count as diagnostic history only. Normal termination does not
+invalidate home. Host mocks exercise those behaviors and reject a new
+physical authorization after conditions are restored but before home is
+re-established. This does not detect an unobserved power interruption and is
+not a replacement for a hardware-bound gate.
 
 Use PuTTY at 115200 baud, 8-N-1, with no flow control. With the pendulum
 stationary, run `zero`. Configuration is changed while shadow is idle:
@@ -446,10 +455,13 @@ carriage motion. `af diag` complete update timing includes preempting TIM6 work.
 
 No isolated physical-output verification command is available in this locked
 build. Before a separately reviewed firmware can permit isolated STEP/DIR
-verification, establish and verify the external inhibit/emergency-stop chain,
-vertical-load retention, driver-terminal timing and polarity, calibrated usable
-travel, and physical velocity and acceleration limits. Verify isolated signals
-and combined timing before considering supervised motion. Do not remove the
+verification, establish and verify test isolation and vertical-load retention.
+Driver-terminal timing and polarity can then be checked with the driver safely
+unable to move the mechanism. Before supervised motion, verify the external
+inhibit/restart arrangement, calibrated usable travel, physical velocity and
+acceleration limits, isolated signals and combined timing. Agree the measurement
+method with the lab engineer; MCU timer capture is only a candidate and does not
+by itself prove electrical isolation or driver-terminal signal levels. Do not remove the
 commissioning lock as a software-only substitute for those prerequisites.
 
 For the archived input, ideal 50 us host replay with the agreed 127.324 mm/s

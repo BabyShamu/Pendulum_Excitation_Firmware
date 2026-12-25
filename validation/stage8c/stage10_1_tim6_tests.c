@@ -362,6 +362,7 @@ static void physical_waveform_trial(float phase)
     for (uint32_t i = 0U; i < 5000U && g_virtualDiagnosticRunning; i++)
         advance_timer(timer6.ARR + 3U);
     assert(g_virtualDiagnosticEnd == 2U && g_virtualDiagnosticState.fault == AF_VIRTUAL_OK);
+    assert(g_homed && !g_virtualLivePlanValid[0] && !g_virtualLivePlanValid[1]);
     assert(g_virtualLivePeakPlannedVelocity <= 125.001f &&
            g_virtualLivePeakPlannedAcceleration <= 2000.1f);
     physical_exit();
@@ -402,6 +403,7 @@ static void physical_waveform_trial(float phase)
 static void physical_fault_trial(uint32_t fault)
 {
     char start[] = "af start", forbidden[] = "home";
+    char mode[] = "af mode physical", authorize[] = "af authorize", shadow[] = "af mode shadow";
     uint32_t base, next_tick = 0U, completed_edges;
     uart_output[0] = '\0';
     commissioning_ready = 1U;
@@ -457,10 +459,12 @@ static void physical_fault_trial(uint32_t fault)
     {
         assert(!g_virtualFaultSnapshot.valid &&
                g_virtualDiagnosticState.fault == AF_VIRTUAL_OK);
+        assert(g_homed && !g_virtualLivePlanValid[0] && !g_virtualLivePlanValid[1]);
         physical_exit();
         return;
     }
     assert(g_virtualFaultSnapshot.valid);
+    assert(!g_homed && !g_virtualLivePlanValid[0] && !g_virtualLivePlanValid[1]);
     if (fault == 3U)
         assert(g_virtualFaultSnapshot.source == VIRTUAL_SOURCE_TICK);
     else if (fault == 4U)
@@ -482,6 +486,14 @@ static void physical_fault_trial(uint32_t fault)
     g_closedLoopFault = g_closedLoopFaultPending = 0U;
     g_pendulumAngleSafetyAvailable = 1U;
     commissioning_ready = 1U;
+    /* Restored mock conditions must not restore home or restart motion. */
+    guarded_line(mode);
+    guarded_line(authorize);
+    assert(!g_homed && !g_afPhysicalAuthorized);
+    guarded_line(start);
+    assert(!g_virtualDiagnosticSession && !g_virtualDiagnosticRunning &&
+           gpio_edge_count == completed_edges);
+    guarded_line(shadow);
 }
 
 static void physical_emergency_high_test(void)
@@ -511,6 +523,7 @@ static void physical_emergency_high_test(void)
     PhysicalEmergencyStop(64U);
     assert(!step_level && !g_afPhysicalAuthorized && !g_afPhysicalBraking &&
            (uint32_t)g_positionSteps == initial_steps);
+    assert(!g_homed && !g_virtualLivePlanValid[0] && !g_virtualLivePlanValid[1]);
     VirtualLiveService();
     physical_exit();
 }
@@ -1031,6 +1044,7 @@ int main(void)
     assert(!g_afPhysicalAuthorized && !fake_af &&
            g_closedLoopFault == 2U && g_closedLoopFaultPending &&
            g_virtualFaultSnapshot.detail == 2U);
+    assert(!g_homed);
     physical_exit();
     lower_limit = g_closedLoopFault = g_closedLoopFaultPending = 0U;
     printf("physical mock waveform cases=3 gpio_edges=%lu\n", (unsigned long)gpio_edge_count);
