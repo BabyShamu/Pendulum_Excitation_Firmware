@@ -458,7 +458,9 @@ static void physical_waveform_trial(float phase)
         }
         assert(g_virtualDiagnosticRunning && g_virtualDiagnosticState.fault == AF_VIRTUAL_OK);
     }
+    uart_output[0] = 0;
     guarded_line(stop);
+    assert(strstr(uart_output, "physical stop requested") && strstr(uart_output, "braking may continue"));
     assert(!g_afPhysicalAuthorized && g_afPhysicalBraking);
     for (uint32_t i = 0U; i < 5000U && g_virtualDiagnosticRunning; i++)
         advance_timer(timer6.ARR + 3U);
@@ -467,6 +469,7 @@ static void physical_waveform_trial(float phase)
     assert(g_virtualLivePeakPlannedVelocity <= 125.001f &&
            g_virtualLivePeakPlannedAcceleration <= 2000.1f);
     physical_exit();
+    assert(strstr(uart_output, "physical session exited"));
     for (uint32_t i = initial_edges; i < gpio_edge_count; i++)
     {
         MockEdge event = gpio_edges[i];

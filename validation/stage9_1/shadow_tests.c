@@ -146,10 +146,26 @@ static void test_parser(void)
     g_practicalAdaptiveFourier.measurement_valid = true;
     g_afAttempts = 1U;
     g_afPreviousSampleUs = PracticalAfNowUs();
-    command("af arm", "accepted");
+    command("af arm", "shadow armed");
     assert(g_practicalAdaptiveFourier.lifecycle == PRACTICAL_AF_ARMED_SHADOW &&
            !g_practicalAdaptiveFourier.motion_authorized);
     command("af stop", "normal");
+
+    /* The parser shares the controller with the physical session. */
+    g_afPhysicalOutput = 1U;
+    command("af start", "PHYSICAL session");
+    g_practicalAdaptiveFourier.lifecycle = PRACTICAL_AF_READY;
+    g_practicalAdaptiveFourier.pll_valid = true;
+    g_practicalAdaptiveFourier.measurement_valid = true;
+    g_afAttempts = 1U;
+    g_afPreviousSampleUs = PracticalAfNowUs();
+    command("af arm", "pivot may move now");
+    assert(!strstr(response, "inhibited"));
+    output[0] = 0;
+    command("af status", "authorized=0");
+    assert(strstr(output, "armed_physical") && strstr(output, "shadow=0"));
+    command("af stop", "normal");
+    g_afPhysicalOutput = 0U;
 }
 
 static practical_af_output_t feed(practical_af_state_t *state, uint32_t index,

@@ -47,9 +47,9 @@
 #define AF_LOW_STROKE_COMMISSIONING 0U
 #endif
 #if AF_LOW_STROKE_COMMISSIONING == 1U
-#define FIRMWARE_ID "stage10.2-lowstroke-commissioning"
+#define FIRMWARE_ID "stage10.2-lowstroke-console"
 #elif AF_LOW_STROKE_COMMISSIONING == 0U
-#define FIRMWARE_ID "stage10.2-lowstroke-locked"
+#define FIRMWARE_ID "stage10.2-console-locked"
 #else
 #error AF_LOW_STROKE_COMMISSIONING must be 0 or 1
 #endif
@@ -548,6 +548,7 @@ static uint32_t g_afTimedSamples;
 typedef struct
 {
     practical_af_state_t controller;
+    uint8_t physicalSession;
     uint64_t controllerCycles, updateCycles;
     uint32_t clockHz, timerHz, controllerMaxCycles, updateMaxCycles, timedSamples;
     uint32_t maxJitterUs, minIntervalUs, maxIntervalUs, maxStartLatenessUs;
@@ -1081,7 +1082,7 @@ int main(void)
     SetAngleZero();
     if (practical_af_init(&g_practicalAdaptiveFourier) == 0)
     {
-        UartPrint("firmware: " FIRMWARE_ID "; practical adaptive Fourier motion inhibited\r\n");
+        UartPrint("firmware: " FIRMWARE_ID "; AF starts in shadow mode, physical authorization cleared\r\n");
     }
     else
     {
@@ -2926,14 +2927,14 @@ static void VirtualStepDiagnosticStart(uint8_t live)
         g_closedLoopActuatorPhase != CLOSED_LOOP_PHASE_IDLE ||
         (TIM6->CR1 & TIM_CR1_CEN) != 0U || (TIM7->CR1 & TIM_CR1_CEN) != 0U)
     {
-        UartPrint("virtual test rejected: controller, timer, UART or interlock busy\r\n");
+        UartPrint("AF test rejected: controller, timer, UART or interlock busy\r\n");
         return;
     }
     if (live != 0U &&
         (!g_practicalAdaptiveFourier.config.shadow_mode ||
          g_practicalAdaptiveFourier.config.stroke_mm > 7.5f))
     {
-        UartPrint("virtual live rejected: shadow required and stroke must not exceed 7.5 mm\r\n");
+        UartPrint("AF live rejected: shadow required and stroke must not exceed 7.5 mm\r\n");
         return;
     }
     if (live == 3U &&
@@ -2953,14 +2954,14 @@ static void VirtualStepDiagnosticStart(uint8_t live)
         initialSteps = CLOSED_LOOP_COMMAND_SIGN < 0.0f ? -g_positionSteps : g_positionSteps;
     }
     if (live != 0U)
-        UartPrint("virtual live initializing\r\n");
+        UartPrint(live == 3U ? "af physical initializing\r\n" : "virtual live initializing\r\n");
     limits.min_position_mm = -(double)g_practicalAdaptiveFourier.config.stroke_mm;
     limits.max_position_mm = (double)g_practicalAdaptiveFourier.config.stroke_mm;
     /* Retain the conservative ceiling based on the former 50 us tick. */
     uint32_t nominalPeriodUs = ((config.min_step_period_us + 49U) / 50U) * 50U;
     if (nominalPeriodUs == 0U)
     {
-        UartPrint("virtual live rejected: invalid step period\r\n");
+        UartPrint("AF live rejected: invalid step period\r\n");
         return;
     }
     limits.max_velocity_mm_s = fmin(127.324, 25000.0 / (double)nominalPeriodUs);
@@ -2969,7 +2970,7 @@ static void VirtualStepDiagnosticStart(uint8_t live)
     if (live != 0U && v4_init(&g_virtualLiveTrajectory, &limits,
                               (double)initialSteps / 40.0) != 0)
     {
-        UartPrint("virtual live rejected: trajectory configuration invalid\r\n");
+        UartPrint("AF live rejected: trajectory configuration invalid\r\n");
         return;
     }
     if (live != 0U)
@@ -2994,7 +2995,7 @@ static void VirtualStepDiagnosticStart(uint8_t live)
     {
         if (primask == 0U)
             __enable_irq();
-        UartPrint("virtual test rejected: timer reservation lost\r\n");
+        UartPrint("AF test rejected: timer reservation lost\r\n");
         return;
     }
     now = TIM2->CNT;
@@ -3002,7 +3003,7 @@ static void VirtualStepDiagnosticStart(uint8_t live)
     {
         if (primask == 0U)
             __enable_irq();
-        UartPrint("virtual test rejected: invalid timing configuration\r\n");
+        UartPrint("AF test rejected: invalid timing configuration\r\n");
         return;
     }
     g_virtualDiagnosticStartUs = g_virtualDiagnosticLastTickUs = now;
@@ -3207,7 +3208,9 @@ static void VirtualLiveService(void)
     {
         g_virtualLiveFaultReported = 1U;
         practical_af_fault(&g_practicalAdaptiveFourier, ADAPTIVE_PLL_INPUT_REJECTED);
-        UartPrint("virtual live fault: shadow faulted; explicit restart required\r\n");
+        UartPrint(g_afPhysicalOutput != 0U ?
+                  "af physical fault: check af status and af vfault before restart\r\n" :
+                  "virtual live fault: shadow faulted; explicit restart required\r\n");
     }
 }
 
@@ -3216,7 +3219,7 @@ static void VirtualStepDiagnosticEdges(void)
     char msg[100];
     if (g_virtualDiagnosticRunning != 0U)
     {
-        UartPrint("virtual test running; edges available after stop\r\n");
+        UartPrint("AF session running; edges available after stop\r\n");
         return;
     }
     for (uint32_t i = 0U; i < g_virtualDiagnosticEdgesRecorded; i++)
@@ -3256,7 +3259,7 @@ static void VirtualStepDiagnosticFault(void)
     char msg[240];
     if (g_virtualDiagnosticRunning != 0U || PracticalAfIsActive() != 0U)
     {
-        UartPrint("virtual fault report available after stop\r\n");
+        UartPrint("AF fault report available after stop\r\n");
         return;
     }
     if (g_virtualFaultSnapshot.valid == 0U)
@@ -3293,7 +3296,7 @@ static void VirtualStepDiagnosticReport(void)
     char msg[180];
     if (g_virtualDiagnosticRunning != 0U)
     {
-        UartPrint("virtual test running; report available after stop\r\n");
+        UartPrint("AF session running; report available after stop\r\n");
         return;
     }
     snprintf(msg, sizeof(msg),
@@ -5650,7 +5653,7 @@ static void PrintHelp(void)
     UartPrint("  af lp3|lp5 | af target <deg> | af stroke <mm>\r\n");
     UartPrint("  af duration 15|30|60 | af shadow 0|1 | af start|arm|stop|status|diag|config\r\n");
     UartPrint("  af vtime <high> <low> <setup> <hold> | af vtest (synthetic, no GPIO)\r\n");
-    UartPrint("  af vlive | af pcheck | af vreport | af vfault | af vedges | af vexit (virtual only)\r\n");
+    UartPrint("  af vlive | af pcheck (virtual only) | af vreport | af vfault | af vedges | af vexit\r\n");
 #if AF_LOW_STROKE_COMMISSIONING == 1U
     UartPrint("  af mode physical|shadow | af authorize (0.5 mm/15 s commissioning profile only)\r\n");
 #else
@@ -7203,8 +7206,10 @@ static void PrintPracticalAdaptiveFourierStatus(void)
         size_t used = 0U;
         if (!AppendAfStatus(status, sizeof(status), &used, "af_status lifecycle=") ||
             !AppendAfStatus(status, sizeof(status), &used,
-                            PracticalAdaptiveFourierLifecycleName(g_practicalAdaptiveFourier.lifecycle)) ||
+                            g_afPhysicalOutput && g_practicalAdaptiveFourier.lifecycle == PRACTICAL_AF_ARMED_SHADOW ?
+                                "armed_physical" : PracticalAdaptiveFourierLifecycleName(g_practicalAdaptiveFourier.lifecycle)) ||
             !AppendAfStatus(status, sizeof(status), &used,
+                            g_afPhysicalOutput ? " shadow=0" :
                             g_practicalAdaptiveFourier.config.shadow_mode ? " shadow=1" : " shadow=0") ||
             !AppendAfStatus(status, sizeof(status), &used,
                             (g_practicalAdaptiveFourier.motion_authorized || physicalMotion) ?
@@ -7231,7 +7236,7 @@ static void PrintPracticalAdaptiveFourierStatus(void)
              "af_status lifecycle=%s shadow=%u motion_authorized=%u pll_valid=%u "
              "protection=%u lut_ready=%u schedule=%lu missed=%lu sensor_rejections=%lu controller_errors=%lu\r\n",
              PracticalAdaptiveFourierLifecycleName(g_practicalAdaptiveFourier.lifecycle),
-             (unsigned int)g_practicalAdaptiveFourier.config.shadow_mode,
+             (unsigned int)(!g_afPhysicalOutput && g_practicalAdaptiveFourier.config.shadow_mode),
              (unsigned int)(g_practicalAdaptiveFourier.motion_authorized || physicalMotion),
              (unsigned int)g_practicalAdaptiveFourier.pll_valid,
              (unsigned int)g_practicalAdaptiveFourier.protection_stop,
@@ -7265,7 +7270,7 @@ static void PrintPracticalAdaptiveFourierConfig(void)
              (unsigned int)g_practicalAdaptiveFourier.config.regulator_enabled,
              (double)g_practicalAdaptiveFourier.config.ki,
              (double)g_practicalAdaptiveFourier.config.kp,
-             (unsigned int)g_practicalAdaptiveFourier.config.shadow_mode,
+             (unsigned int)(!g_afPhysicalOutput && g_practicalAdaptiveFourier.config.shadow_mode),
              (double)g_practicalAdaptiveFourier.config.motor_speed_limit_rad_s,
              (double)g_practicalAdaptiveFourier.config.motor_acceleration_limit_m_s2);
     UartPrint(msg);
@@ -7274,6 +7279,7 @@ static void PrintPracticalAdaptiveFourierConfig(void)
 static void CapturePracticalAfDiagnostics(PracticalAfDiagnosticSnapshot *snapshot)
 {
     snapshot->controller = g_practicalAdaptiveFourier;
+    snapshot->physicalSession = g_afPhysicalOutput;
     snapshot->controllerCycles = g_afControllerCycles;
     snapshot->updateCycles = g_afUpdateCycles;
     snapshot->clockHz = g_afClockHz;
@@ -7309,7 +7315,7 @@ static void PrintPracticalAdaptiveFourierDiagnostics(void)
         }
         CapturePracticalAfDiagnostics(&g_afDiagnosticSnapshot);
         g_afDiagnosticPending = 1U;
-        UartPrint("af diag captured; report deferred until shadow stops\r\n");
+        UartPrint("af diag captured; report deferred until controller stops\r\n");
         return;
     }
     if (g_afDiagnosticPending == 0U)
@@ -7324,7 +7330,8 @@ static void PrintPracticalAdaptiveFourierDiagnostics(void)
              "amplitude_deg=%.6f target_deg=%.2f scale=%.6f rho=%.6f "
              "raw_m=%.6f commanded_position_mm=%.3f pll_valid=%u "
              "zero_valid=%u missed=%lu sensor_rejections=%lu controller_errors=%lu\r\n",
-             PracticalAdaptiveFourierLifecycleName(controller->lifecycle),
+             snapshot->physicalSession && controller->lifecycle == PRACTICAL_AF_ARMED_SHADOW ?
+                 "armed_physical" : PracticalAdaptiveFourierLifecycleName(controller->lifecycle),
              controller->phase_rad, controller->frequency_rad_s,
              (double)(controller->amplitude_rad * 180.0 / PI_F),
              controller->config.target_deg,
@@ -7406,7 +7413,7 @@ static uint8_t ProcessPracticalAdaptiveFourierCommand(char *line)
             strcmp(subcommand, "config") != 0 && strcmp(subcommand, "stop") != 0 &&
             strcmp(subcommand, "arm") != 0 && strcmp(subcommand, "trace") != 0)
         {
-            UartPrint("af rejected: stop shadow before changing configuration\r\n");
+            UartPrint("af rejected: stop controller before changing configuration\r\n");
             return 1U;
         }
         if (strcmp(subcommand, "status") == 0)
@@ -7419,7 +7426,7 @@ static uint8_t ProcessPracticalAdaptiveFourierCommand(char *line)
             if (PracticalAfIsActive() != 0U)
             {
                 g_afConfigPending = 1U;
-                UartPrint("af config report deferred until shadow stops\r\n");
+                UartPrint("af config report deferred until controller stops\r\n");
             }
             else
                 PrintPracticalAdaptiveFourierConfig();
@@ -7519,8 +7526,8 @@ static uint8_t ProcessPracticalAdaptiveFourierCommand(char *line)
                 if (practical_af_set_shadow_mode(&g_practicalAdaptiveFourier, value != 0U) != 0)
                     UartPrint("af shadow rejected: controller active\r\n");
                 else
-                    UartPrint(value != 0U ? "af shadow enabled: actuator remains inhibited\r\n"
-                                          : "af shadow disabled: motion inhibited\r\n");
+                    UartPrint(value != 0U ? "af shadow calculation enabled; check af status for output mode\r\n"
+                                          : "af shadow calculation disabled\r\n");
             }
             else
             {
@@ -7542,7 +7549,7 @@ static uint8_t ProcessPracticalAdaptiveFourierCommand(char *line)
         }
         if (strcmp(subcommand, "motion") == 0)
         {
-            UartPrint("af motion rejected: use af mode physical; commissioning remains locked\r\n");
+            UartPrint("af motion rejected: use af status to check mode and authorization\r\n");
             return 1U;
         }
         if (strcmp(subcommand, "start") == 0)
@@ -7566,7 +7573,9 @@ static uint8_t ProcessPracticalAdaptiveFourierCommand(char *line)
                 g_afControllerCycles = g_afUpdateCycles = 0U;
                 diag_scheduler_init(&g_afScheduler, PracticalAfNowUs() + 5000U, 5000U);
             }
-            UartPrint(rc == 0 ? "af start accepted: shadow calculation only\r\n"
+            UartPrint(rc == 0 ? (g_afPhysicalOutput != 0U ?
+                              "af start accepted: PHYSICAL session, waiting for explicit arm\r\n" :
+                              "af start accepted: shadow calculation only\r\n")
                               : "af start rejected: not idle, LUT unavailable or shadow disabled\r\n");
             return 1U;
         }
@@ -7582,7 +7591,9 @@ static uint8_t ProcessPracticalAdaptiveFourierCommand(char *line)
                 return 1U;
             }
             UartPrint(practical_af_arm_shadow(&g_practicalAdaptiveFourier, HAL_GetTick()) == 0 ?
-                      "af arm accepted: shadow armed, actuator remains inhibited\r\n" :
+                      (g_afPhysicalOutput != 0U ?
+                       "af arm accepted: PHYSICAL session, pivot may move now\r\n" :
+                       "af arm accepted: shadow armed, actuator remains inhibited\r\n") :
                       "af arm rejected: controller is not ready\r\n");
             return 1U;
         }
@@ -7590,7 +7601,7 @@ static uint8_t ProcessPracticalAdaptiveFourierCommand(char *line)
         {
             practical_af_stop(&g_practicalAdaptiveFourier);
             UartPrint(g_practicalAdaptiveFourier.lifecycle == PRACTICAL_AF_NORMAL_TERMINATION ?
-                      "af stopped: normal shadow termination\r\n" :
+                      "af stopped: normal controller termination\r\n" :
                       "af stopped: fault or protection remains latched\r\n");
             return 1U;
         }
@@ -7960,30 +7971,34 @@ static void ProcessLine(char *line)
             }
             else if (g_virtualDiagnosticRunning != 0U)
                 g_virtualDiagnosticStopRequested = 1U;
-            UartPrint("virtual test stop requested; session remains locked\r\n");
+            UartPrint(g_afPhysicalOutput != 0U ?
+                      "af physical stop requested; braking may continue, check af status\r\n" :
+                      "virtual test stop requested; session remains locked\r\n");
         }
         else if (strcmp(line, "af vreport") == 0)
         {
             if (PracticalAfIsActive() != 0U)
-                UartPrint("virtual report deferred until shadow stops\r\n");
+                UartPrint("AF report deferred until controller stops\r\n");
             else
                 VirtualStepDiagnosticReport();
         }
         else if (strcmp(line, "af vedges") == 0)
         {
             if (PracticalAfIsActive() != 0U)
-                UartPrint("virtual edges deferred until shadow stops\r\n");
+                UartPrint("AF edges deferred until controller stops\r\n");
             else
                 VirtualStepDiagnosticEdges();
         }
         else if (strcmp(line, "af vfault") == 0)
             VirtualStepDiagnosticFault();
         else if (strcmp(line, "zero") == 0)
-            UartPrint("zero rejected: stop shadow, exit virtual session, then send an empty line\r\n");
+            UartPrint(g_afPhysicalOutput ? "zero rejected: exit physical session first\r\n" :
+                      "zero rejected: stop shadow, exit virtual session, then send an empty line\r\n");
         else if (strcmp(line, "af vexit") == 0 && g_virtualDiagnosticRunning == 0U &&
                  PracticalAfIsActive() == 0U)
         {
             uint32_t primask = __get_PRIMASK();
+            const uint8_t wasPhysical = g_afPhysicalOutput;
             VirtualStepDiagnosticStop();
             __disable_irq();
             g_uartRxTail = g_uartRxHead;
@@ -7992,7 +8007,9 @@ static void ProcessLine(char *line)
             g_afPhysicalOutput = 0U;
             if (primask == 0U)
                 __enable_irq();
-            UartPrint("virtual test exited; send an empty line before other commands\r\n");
+            UartPrint(wasPhysical != 0U ?
+                      "af physical session exited; send an empty line before other commands\r\n" :
+                      "virtual test exited; send an empty line before other commands\r\n");
         }
         else if (g_virtualDiagnosticLive != 0U &&
                  (strcmp(line, "af start") == 0 || strcmp(line, "af arm") == 0))
@@ -8009,14 +8026,14 @@ static void ProcessLine(char *line)
             else if (g_virtualLiveStarted == 0U && g_virtualDiagnosticEnd == 0U)
                 ProcessPracticalAdaptiveFourierCommand(line);
             else
-                UartPrint("virtual session ended or armed; exit before restart\r\n");
+                UartPrint("AF session ended or armed; exit before restart\r\n");
         }
         else if (g_virtualDiagnosticLive != 0U &&
                  (strcmp(line, "af status") == 0 || strcmp(line, "af diag") == 0 ||
                   strcmp(line, "af config") == 0 || strncmp(line, "af trace ", 9U) == 0))
             ProcessPracticalAdaptiveFourierCommand(line);
         else
-            UartPrint("command rejected: virtual test session locked\r\n");
+            UartPrint("command rejected: AF session locked\r\n");
         return;
     }
     if (strcmp(line, "af mode physical") == 0 || strcmp(line, "af mode shadow") == 0)

@@ -1,7 +1,7 @@
 # Adaptive Fourier production shadow
 
 The current `nucleo_g474re` source identifies itself as
-`stage10.2-lowstroke-locked`. It contains a physical STEP/DIR backend, but
+`stage10.2-console-locked`. It contains a physical STEP/DIR backend, but
 the commissioning gate remains locked and cannot be released by a terminal
 command. The firmware commands the servo latch open at startup. Keep all
 actuators isolated for software verification; serial `stop` is not an
@@ -601,3 +601,15 @@ are not established by host tests. The default firmware and commissioning
 candidate have different identities; the latter must not be used for motion
 before the responsible laboratory supervisor reviews the build and the actual
 first-motion procedure, including the hardware stop and restart response.
+
+### Physical session console messages
+
+The restricted build identifies itself as `stage10.2-lowstroke-console`.
+Physical start awaits explicit arm. An accepted physical arm warns that the
+pivot may move immediately. In status, `shadow=0` during a physical session
+describes output routing. The same convention applies to `af config`.
+The internal calculation engine is shared by both routes. Check the separate
+`af_physical` authorization and braking flags. A stop request may be followed
+by braking. Session exit and timer state do not measure carriage motion.
+Legacy virtual_* report keys are retained for data analysis. The physical_backend
+record identifies physical output. No timing, authorization or motion limits changed.
