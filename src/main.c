@@ -1,5 +1,8 @@
 #include "auto_resonance_v2.h"
 #include "practical_adaptive_fourier.h"
+#include "af_virtual_steps.h"
+#include "af_virtual_plan.h"
+#include "af_virtual_metrics.h"
 #include "diag_scheduler.h"
 #include "diag_timebase.h"
 #include "stm32g4xx_hal.h"
@@ -35,10 +38,17 @@
 #define UART_RX_RING_SIZE 128U
 #define UART_TX_RING_SIZE 1024U
 #define CLOCK_WAIT_LOOPS 3000000U
+#define AF_COMMAND_SLACK_US 250U
+#define FIRMWARE_ID "stage10.2-physical-locked"
 
 // Set to 1 for normal level-shifter outputs.
 // Set to 0 if your stage inverts logic.
+#ifndef SHIFTER_NON_INVERTED
 #define SHIFTER_NON_INVERTED 1U
+#endif
+#if SHIFTER_NON_INVERTED != 0U && SHIFTER_NON_INVERTED != 1U
+#error SHIFTER_NON_INVERTED must be 0 or 1
+#endif
 
 // Live-tunable defaults
 #define DEFAULT_TARGET_HZ   350U
@@ -212,7 +222,9 @@ typedef enum
     TIM6_TRAJECTORY_OWNER_NONE = 0U,
     TIM6_TRAJECTORY_OWNER_SINE = 1U,
     TIM6_TRAJECTORY_OWNER_PARAMETRIC = 2U,
-    TIM6_TRAJECTORY_OWNER_RETURN_ZERO = 3U
+    TIM6_TRAJECTORY_OWNER_RETURN_ZERO = 3U,
+    TIM6_TRAJECTORY_OWNER_VIRTUAL_DIAGNOSTIC = 4U,
+    TIM6_TRAJECTORY_OWNER_AF_PHYSICAL = 5U
 } Tim6TrajectoryOwner;
 
 typedef struct
@@ -248,6 +260,14 @@ static void ManualStepTimerOnTimer(void);
 static void ClosedLoopActuatorKick(void);
 static void ClosedLoopActuatorStop(void);
 static void ParametricV2OnTimer(void);
+static void VirtualStepDiagnosticOnTimer(void);
+static void VirtualStepDiagnosticStart(uint8_t live);
+static void VirtualStepDiagnosticStop(void);
+static void VirtualStepDiagnosticReport(void);
+static void PhysicalEmergencyStop(uint32_t detail);
+static void PhysicalAuthorizationService(void);
+static void VirtualLivePublish(uint64_t scheduled, uint64_t measured, uint32_t index);
+static void VirtualLiveService(void);
 static void ClosedLoopActuatorOnTimer(void);
 static void StopAutoResonanceV2(void);
 static GPIO_PinState ActiveState(uint8_t on);
@@ -337,6 +357,7 @@ static void UpdatePracticalAdaptiveFourier(void);
 static uint8_t PracticalAfTimingInit(void);
 static uint64_t PracticalAfNowUs(void);
 static uint8_t PracticalAfIsActive(void);
+static uint8_t PracticalAfForegroundAllowed(void);
 static void PrintPracticalAdaptiveFourierStatus(void);
 static void PrintPracticalAdaptiveFourierConfig(void);
 static void PrintPracticalAdaptiveFourierDiagnostics(void);
@@ -380,9 +401,9 @@ static uint32_t g_currentHz = 50U;
 static uint32_t g_accelHzPerSec = DEFAULT_ACCEL_HZPS;
 static uint8_t g_run = 0U;
 static volatile uint8_t g_dir = 0U;
-static uint8_t g_homed = 0U;
+static volatile uint8_t g_homed = 0U;
 static uint8_t g_sineRunning = 0U;
-static uint32_t g_travelSteps = 0U;
+static volatile uint32_t g_travelSteps = 0U;
 static volatile int32_t g_positionSteps = 0;
 static uint8_t g_homingActive = 0U;
 static volatile uint8_t g_manualMotionDirection = 0U;
@@ -507,11 +528,108 @@ static uint64_t g_afUpdateCycles;
 static uint32_t g_afControllerMaxCycles;
 static uint32_t g_afUpdateMaxCycles;
 static uint32_t g_afTimedSamples;
+typedef struct
+{
+    practical_af_state_t controller;
+    uint64_t controllerCycles, updateCycles;
+    uint32_t clockHz, timerHz, controllerMaxCycles, updateMaxCycles, timedSamples;
+    uint32_t maxJitterUs, minIntervalUs, maxIntervalUs, maxStartLatenessUs;
+    uint32_t deadlineExceedances, telemetryDrops, uartErrors, rxOverflows;
+    int32_t positionSteps;
+    float stepsPerMm;
+    uint8_t timingReady, zeroValid;
+} PracticalAfDiagnosticSnapshot;
+static PracticalAfDiagnosticSnapshot g_afDiagnosticSnapshot;
+static uint8_t g_afDiagnosticPending;
+static uint8_t g_afConfigPending;
+typedef struct
+{
+    uint32_t time_us;
+    int32_t position_steps;
+    af_virtual_edge_t edge;
+} VirtualDiagnosticEdge;
+typedef enum
+{
+    VIRTUAL_SOURCE_NONE,
+    VIRTUAL_SOURCE_TICK,
+    VIRTUAL_SOURCE_BRAKE_STROKE,
+    VIRTUAL_SOURCE_PLAN_MISSING,
+    VIRTUAL_SOURCE_PLAN_EVALUATION,
+    VIRTUAL_SOURCE_PLAN_LIMIT,
+    VIRTUAL_SOURCE_SCHEDULER,
+    VIRTUAL_SOURCE_PUBLISH_SEQUENCE,
+    VIRTUAL_SOURCE_PUBLISH_PLAN,
+    VIRTUAL_SOURCE_PUBLISH_LATE,
+    VIRTUAL_SOURCE_METRICS,
+    VIRTUAL_SOURCE_UART,
+    VIRTUAL_SOURCE_SHADOW,
+    VIRTUAL_SOURCE_PHYSICAL_INTERLOCK
+} VirtualFaultSource;
+typedef struct
+{
+    uint8_t valid;
+    VirtualFaultSource source;
+    uint32_t virtualFault, detail, nowUs, intervalUs, commandAgeUs, planIndex;
+    uint32_t lastRiseUs, lastFallUs;
+    int32_t desiredSteps, positionSteps;
+    uint8_t stepHigh;
+    float referenceMm, velocityMmS, accelerationMmS2, targetMm;
+} VirtualFaultSnapshot;
+static VirtualFaultSnapshot g_virtualFaultSnapshot;
+static volatile uint8_t g_virtualDiagnosticSession;
+static volatile uint8_t g_virtualDiagnosticRunning;
+static af_virtual_state_t g_virtualDiagnosticState;
+static VirtualDiagnosticEdge g_virtualDiagnosticEdges[12];
+static uint32_t g_virtualDiagnosticStartUs;
+static uint32_t g_virtualDiagnosticEdgesRecorded;
+static uint32_t g_virtualDiagnosticEdgeCount;
+static uint32_t g_virtualDiagnosticTicks;
+static uint32_t g_virtualDiagnosticTimedTicks;
+static uint32_t g_virtualDiagnosticMaxTickUs;
+static uint32_t g_virtualDiagnosticMaxCycles;
+static volatile uint32_t g_virtualDiagnosticLastTickUs;
+static uint8_t g_virtualDiagnosticCaptureReversal;
+static uint8_t g_virtualDiagnosticReversalSeen;
+static volatile uint8_t g_virtualDiagnosticEnd;
+static volatile uint8_t g_virtualDiagnosticStopRequested;
+static uint32_t g_virtualDiagnosticUartErrors;
+static uint32_t g_virtualDiagnosticRxOverflows;
+static af_virtual_config_t g_virtualDiagnosticConfig = {
+    5U, 5U, 10U, 5U, 200U, 150U, 1000U, 2U
+};
+static volatile uint8_t g_virtualDiagnosticLive;
+static volatile uint8_t g_virtualPhysicalCheck;
+static volatile uint8_t g_afPhysicalRequested;
+static volatile uint8_t g_afPhysicalAuthorized;
+static volatile uint8_t g_afPhysicalBraking;
+static volatile uint8_t g_afPhysicalOutput;
+static volatile uint8_t g_afPhysicalStepHigh;
+static volatile int32_t g_virtualPhysicalInitialSteps;
+static volatile uint32_t g_virtualPhysicalTravelSteps;
+static volatile uint8_t g_virtualLiveStarted;
+static volatile uint8_t g_virtualLiveBrakeReason;
+static volatile uint8_t g_virtualLiveBraking;
+static volatile uint8_t g_virtualLivePositionValid;
+static volatile float g_virtualLivePositionMm;
+static volatile float g_virtualLiveVelocityMmS;
+static volatile float g_virtualLiveAccelerationMmS2;
+static float g_virtualLiveStrokeMm;
+static volatile uint8_t g_virtualLivePlanValid[2];
+static volatile af_virtual_plan_t g_virtualLivePlans[2];
+static volatile uint32_t g_virtualLiveFirstStartUs;
+static v4_trajectory_t g_virtualLiveTrajectory;
+static uint32_t g_virtualLiveLastIndex;
+static uint8_t g_virtualLiveHaveIndex;
+static volatile uint64_t g_virtualDiagnosticCycles;
+static uint8_t g_virtualLiveFaultReported;
+static af_virtual_metrics_t g_virtualLiveMetrics;
+static float g_virtualLivePeakPlannedVelocity;
+static float g_virtualLivePeakPlannedAcceleration;
 static uint8_t g_recording = 0U;
 static uint8_t g_suppressPromptOnce = 0U;
 static uint32_t g_lastLiveMs = 0U;
 static uint32_t g_liveSampleIndex = 0U;
-static float g_stepsPerMm = DEFAULT_STEPS_PER_MM;
+static volatile float g_stepsPerMm = DEFAULT_STEPS_PER_MM;
 static uint8_t g_i2cReady = 0U;
 static uint8_t g_servoLatchCommandedState = SERVO_LATCH_STATE_UNKNOWN;
 static uint8_t g_servoLatchPwmInitialized = 0U;
@@ -573,6 +691,11 @@ void TIM6_DAC_IRQHandler(void)
             g_tim6TrajectoryOwner == TIM6_TRAJECTORY_OWNER_RETURN_ZERO)
         {
             ParametricV2OnTimer();
+        }
+        else if (g_tim6TrajectoryOwner == TIM6_TRAJECTORY_OWNER_VIRTUAL_DIAGNOSTIC ||
+                 g_tim6TrajectoryOwner == TIM6_TRAJECTORY_OWNER_AF_PHYSICAL)
+        {
+            VirtualStepDiagnosticOnTimer();
         }
         else
         {
@@ -665,6 +788,7 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
         g_uartTxTail = (uint16_t)((g_uartTxTail + g_uartTxInFlight) % UART_TX_RING_SIZE);
         g_uartTxBusy = 0U;
         UartTxKick();
+        PhysicalAuthorizationService();
     }
 }
 
@@ -788,7 +912,7 @@ int main(void)
     SetAngleZero();
     if (practical_af_init(&g_practicalAdaptiveFourier) == 0)
     {
-        UartPrint("firmware: stage9.2a-shadow; practical adaptive Fourier motion inhibited\r\n");
+        UartPrint("firmware: " FIRMWARE_ID "; practical adaptive Fourier motion inhibited\r\n");
     }
     else
     {
@@ -802,19 +926,35 @@ int main(void)
     while (1)
     {
         UartTxKick();
-        (void)PendulumAngleSafetyPoll(PivotMotionIsActive());
+        (void)PendulumAngleSafetyPoll(PivotMotionIsActive() ||
+                                     (g_afPhysicalOutput != 0U &&
+                                      g_virtualDiagnosticRunning != 0U));
         ReportClosedLoopFault();
         ReportTargetReached();
+        UpdatePracticalAdaptiveFourier();
+        VirtualLiveService();
+        if (PracticalAfIsActive() == 0U && g_afDiagnosticPending != 0U)
+            PrintPracticalAdaptiveFourierDiagnostics();
+        if (PracticalAfIsActive() == 0U && g_afConfigPending != 0U)
+        {
+            g_afConfigPending = 0U;
+            PrintPracticalAdaptiveFourierConfig();
+        }
         if (g_parametricTestRunning == 0U && ClosedLoopActuatorIsActive() == 0U)
         {
-            ReportSwitchChanges();
+            if (PracticalAfIsActive() != 0U)
+                UpdateLimitDebounce();
+            else
+                ReportSwitchChanges();
         }
         UpdateSpeedRamp(HAL_GetTick(), &lastSpeedTick);
 
         PollUart();
-        SensorSessionObserve();
-        UpdatePracticalAdaptiveFourier();
-        ReportUartTxOverflow();
+        if (PracticalAfIsActive() == 0U)
+        {
+            SensorSessionObserve();
+            ReportUartTxOverflow();
+        }
         PrintLiveTelemetry();
 
         if (ReturnToZeroIsActive() != 0U)
@@ -882,7 +1022,8 @@ int main(void)
         }
 
         PollUart();
-        ReportUartTxOverflow();
+        if (PracticalAfIsActive() == 0U)
+            ReportUartTxOverflow();
         PrintLiveTelemetry();
     }
 }
@@ -1658,7 +1799,8 @@ static void PendulumAngleTargetReached(float angleDeg)
         return;
     }
     experimentActive = ExperimentControllerIsActive();
-    motionActive = PivotMotionIsActive();
+    motionActive = PivotMotionIsActive() ||
+                   (g_afPhysicalOutput != 0U && g_virtualDiagnosticRunning != 0U);
     if (experimentActive == 0U && motionActive == 0U)
     {
         /* Stationary actuator: the pendulum is free to swing beyond the
@@ -1690,6 +1832,7 @@ static void PendulumAngleTargetReached(float angleDeg)
     g_phaseTrackedSineRunning = 0U;
     g_arv2Running = 0U;
     g_parametricV2TargetSteps = g_positionSteps;
+    PhysicalEmergencyStop(64U);
     g_tim6TrajectoryOwner = TIM6_TRAJECTORY_OWNER_NONE;
     ManualStepTimerStop();
     ClosedLoopActuatorStop();
@@ -1999,9 +2142,1029 @@ static void ClosedLoopTimerScheduleUs(uint32_t delayUs)
     g_closedLoopTimerArmCount++;
 }
 
+/* Read from flash on every check; this build has no runtime unlock. */
+static const uint32_t g_afCommissioningLock = 1U;
+
+static uint8_t PhysicalCommissioningReady(void)
+{
+    return *(const volatile uint32_t *)&g_afCommissioningLock == 0U ? 1U : 0U;
+}
+
+static void VirtualStepDiagnosticSchedule(void)
+{
+    uint32_t delayUs = 50U;
+    if (g_virtualDiagnosticLive != 0U && g_virtualDiagnosticRunning != 0U &&
+        g_virtualDiagnosticState.have_rise != 0U)
+    {
+        uint32_t elapsed = TIM2->CNT - g_virtualDiagnosticState.last_rise_us;
+        uint32_t required = g_virtualDiagnosticState.high != 0U ?
+                            g_virtualDiagnosticState.config.high_us :
+                            g_virtualDiagnosticState.config.min_step_period_us;
+        if (elapsed < required && required - elapsed < delayUs)
+            delayUs = required - elapsed;
+        else if (g_virtualDiagnosticState.high != 0U && elapsed >= required)
+            delayUs = 2U;
+    }
+    if (delayUs < 2U)
+        delayUs = 2U;
+    TIM6->CR1 &= ~TIM_CR1_CEN;
+    TIM6->ARR = delayUs - 1U;
+    TIM6->CNT = 0U;
+    TIM6->EGR = TIM_EGR_UG;
+    TIM6->SR = 0U;
+    TIM6->CR1 |= TIM_CR1_CEN;
+}
+
+static void PhysicalRevokeExcitation(void)
+{
+    if (g_afPhysicalOutput != 0U && g_afPhysicalAuthorized != 0U)
+    {
+        g_afPhysicalAuthorized = 0U;
+        g_afPhysicalBraking = 1U;
+    }
+}
+
+static void PhysicalAuthorizationService(void)
+{
+    if (g_afPhysicalAuthorized != 0U && g_afPhysicalOutput == 0U &&
+        (PhysicalCommissioningReady() == 0U || g_homed == 0U ||
+         g_closedLoopFault != 0U || g_pendulumAngleSafetyAvailable == 0U ||
+         g_angleZeroValid == 0U || UpperLimitPressed() != 0U || LowerLimitPressed() != 0U))
+    {
+        g_afPhysicalAuthorized = 0U;
+        g_afPhysicalRequested = 0U;
+        UartPrint("af physical authorization revoked: safety interlock\r\n");
+    }
+}
+
+static void VirtualStepDiagnosticStop(void)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    if (g_tim6TrajectoryOwner == TIM6_TRAJECTORY_OWNER_VIRTUAL_DIAGNOSTIC ||
+        g_tim6TrajectoryOwner == TIM6_TRAJECTORY_OWNER_AF_PHYSICAL)
+    {
+        TIM6->CR1 &= ~TIM_CR1_CEN;
+        TIM6->SR = 0U;
+        HAL_NVIC_ClearPendingIRQ(TIM6_DAC_IRQn);
+        g_tim6TrajectoryOwner = TIM6_TRAJECTORY_OWNER_NONE;
+    }
+    if (g_afPhysicalOutput != 0U)
+    {
+        HAL_GPIO_WritePin(STEP_PORT, STEP_PIN, ActiveState(0U));
+        g_afPhysicalStepHigh = 0U;
+        g_afPhysicalAuthorized = 0U;
+        g_afPhysicalBraking = 0U;
+        g_afPhysicalRequested = 0U;
+    }
+    g_virtualDiagnosticRunning = 0U;
+    if (primask == 0U)
+        __enable_irq();
+}
+
+static void VirtualDiagnosticRecordEdge(af_virtual_edge_t edge, uint32_t elapsed)
+{
+    if (edge == AF_VIRTUAL_NO_EDGE)
+        return;
+    g_virtualDiagnosticEdgeCount++;
+    if (edge == AF_VIRTUAL_DIR_NEGATIVE && g_virtualDiagnosticReversalSeen == 0U)
+    {
+        g_virtualDiagnosticReversalSeen = 1U;
+        g_virtualDiagnosticCaptureReversal = 8U;
+    }
+    if (g_virtualDiagnosticEdgesRecorded < 4U ||
+        g_virtualDiagnosticCaptureReversal != 0U)
+    {
+        if (g_virtualDiagnosticEdgesRecorded < 12U)
+        {
+            VirtualDiagnosticEdge *record =
+                &g_virtualDiagnosticEdges[g_virtualDiagnosticEdgesRecorded++];
+            record->time_us = elapsed;
+            record->position_steps = g_virtualDiagnosticState.position_steps;
+            record->edge = edge;
+        }
+        if (g_virtualDiagnosticEdgesRecorded > 4U &&
+            g_virtualDiagnosticCaptureReversal != 0U)
+            g_virtualDiagnosticCaptureReversal--;
+    }
+}
+
+static void VirtualDiagnosticCaptureFault(VirtualFaultSource source, uint32_t detail,
+                                         uint32_t now, uint32_t interval, uint32_t commandUs,
+                                         uint32_t planIndex, int32_t desired,
+                                         float position, float velocity, float acceleration,
+                                         float target)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    if (g_virtualFaultSnapshot.valid == 0U)
+    {
+        g_virtualFaultSnapshot.source = source;
+        g_virtualFaultSnapshot.virtualFault = g_virtualDiagnosticState.fault;
+        g_virtualFaultSnapshot.detail = detail;
+        g_virtualFaultSnapshot.nowUs = now;
+        g_virtualFaultSnapshot.intervalUs = interval;
+        g_virtualFaultSnapshot.commandAgeUs = now - commandUs;
+        g_virtualFaultSnapshot.planIndex = planIndex;
+        g_virtualFaultSnapshot.lastRiseUs = g_virtualDiagnosticState.last_rise_us;
+        g_virtualFaultSnapshot.lastFallUs = g_virtualDiagnosticState.last_fall_us;
+        g_virtualFaultSnapshot.desiredSteps = desired;
+        g_virtualFaultSnapshot.positionSteps = g_virtualDiagnosticState.position_steps;
+        g_virtualFaultSnapshot.stepHigh = g_virtualDiagnosticState.high;
+        g_virtualFaultSnapshot.referenceMm = position;
+        g_virtualFaultSnapshot.velocityMmS = velocity;
+        g_virtualFaultSnapshot.accelerationMmS2 = acceleration;
+        g_virtualFaultSnapshot.targetMm = target;
+        g_virtualFaultSnapshot.valid = 1U;
+    }
+    if (primask == 0U)
+        __enable_irq();
+}
+
+static void PhysicalEmergencyStop(uint32_t detail)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    if (g_afPhysicalOutput != 0U && g_virtualDiagnosticSession != 0U &&
+        g_tim6TrajectoryOwner == TIM6_TRAJECTORY_OWNER_AF_PHYSICAL)
+    {
+        uint32_t now = TIM2->CNT;
+        if ((detail & 3U) != 0U)
+        {
+            g_closedLoopFault = (detail & 1U) != 0U ? 1U : 2U;
+            g_closedLoopFaultPending = 1U;
+        }
+        g_virtualDiagnosticState.fault = AF_VIRTUAL_INVALID_INPUT;
+        VirtualDiagnosticCaptureFault(VIRTUAL_SOURCE_PHYSICAL_INTERLOCK, detail, now,
+                                      now - g_virtualDiagnosticLastTickUs, now,
+                                      UINT32_MAX, g_virtualDiagnosticState.position_steps,
+                                      g_virtualLivePositionMm, g_virtualLiveVelocityMmS,
+                                      g_virtualLiveAccelerationMmS2, 0.0f);
+        g_virtualLiveBrakeReason = 2U;
+        g_virtualDiagnosticEnd = 3U;
+        VirtualStepDiagnosticStop();
+    }
+    if (primask == 0U)
+        __enable_irq();
+}
+
+static uint32_t PhysicalApplyEdge(af_virtual_edge_t edge, uint32_t commandUs,
+                                  uint32_t planStartUs, uint8_t planValid)
+{
+    uint8_t upper = UpperLimitPressed();
+    uint8_t lower = LowerLimitPressed();
+    int32_t motorSteps = CLOSED_LOOP_COMMAND_SIGN < 0.0f ?
+        -g_virtualDiagnosticState.position_steps : g_virtualDiagnosticState.position_steps;
+    int32_t halfTravel = (int32_t)(g_virtualPhysicalTravelSteps / 2U) - 80;
+    if (edge == AF_VIRTUAL_NO_EDGE)
+        return 0U;
+    if (edge == AF_VIRTUAL_STEP_FALL && g_afPhysicalStepHigh != 0U)
+    {
+        HAL_GPIO_WritePin(STEP_PORT, STEP_PIN, ActiveState(0U));
+        g_virtualDiagnosticState.last_fall_us = TIM2->CNT;
+        g_afPhysicalStepHigh = 0U;
+        return 0U;
+    }
+    if (PhysicalCommissioningReady() == 0U ||
+        (g_afPhysicalAuthorized == 0U &&
+         (g_afPhysicalBraking == 0U || g_virtualLiveBrakeReason == 0U)) ||
+        g_afPhysicalRequested == 0U ||
+        g_tim6TrajectoryOwner != TIM6_TRAJECTORY_OWNER_AF_PHYSICAL ||
+        g_pendulumAngleSafetyAvailable == 0U || g_angleZeroValid == 0U ||
+        upper != 0U || lower != 0U ||
+        g_closedLoopFault != 0U || g_homed == 0U ||
+        g_travelSteps != g_virtualPhysicalTravelSteps ||
+        !isfinite(g_stepsPerMm) || fabsf(g_stepsPerMm - 40.0f) > 0.0001f ||
+        motorSteps < -halfTravel || motorSteps > halfTravel ||
+        fabsf((float)motorSteps) > floorf(g_virtualLiveStrokeMm * 40.0f))
+        return 16U | (upper != 0U ? 1U : 0U) | (lower != 0U ? 2U : 0U);
+    if (g_virtualLiveBrakeReason == 0U &&
+        (planValid == 0U || TIM2->CNT - planStartUs >= 5000U ||
+         TIM2->CNT - commandUs > g_virtualDiagnosticState.config.max_command_age_us))
+        return 128U;
+    if (edge == AF_VIRTUAL_DIR_POSITIVE || edge == AF_VIRTUAL_DIR_NEGATIVE)
+    {
+        uint8_t positive = edge == AF_VIRTUAL_DIR_POSITIVE;
+        if (g_afPhysicalStepHigh != 0U)
+            return 32U;
+        if (CLOSED_LOOP_COMMAND_SIGN < 0.0f)
+            positive = !positive;
+        g_dir = positive ? DIR_UP : DIR_DOWN;
+        HAL_GPIO_WritePin(DIR_PORT, DIR_PIN, ActiveState(g_dir));
+        g_virtualDiagnosticState.last_dir_us = TIM2->CNT;
+        return 0U;
+    }
+    if (edge != AF_VIRTUAL_STEP_RISE || g_afPhysicalStepHigh != 0U ||
+        labs((long)motorSteps - (long)g_positionSteps) != 1L ||
+        ((motorSteps > g_positionSteps) != (g_dir == DIR_UP)))
+        return 32U;
+    HAL_GPIO_WritePin(STEP_PORT, STEP_PIN, ActiveState(1U));
+    g_virtualDiagnosticState.last_rise_us = TIM2->CNT;
+    g_afPhysicalStepHigh = 1U;
+    g_positionSteps = motorSteps;
+    return 0U;
+}
+
+static void VirtualLiveOnTimer(uint32_t now, uint32_t interval)
+{
+    float position = g_virtualLivePositionMm;
+    float velocity = g_virtualLiveVelocityMmS;
+    float acceleration = 0.0f;
+    uint32_t commandUs = now;
+    int32_t desired = g_virtualDiagnosticState.position_steps;
+    af_virtual_edge_t edge;
+    uint32_t i;
+    uint32_t planIndex = UINT32_MAX;
+    uint32_t planStartUs = now;
+    float target = 0.0f;
+    VirtualFaultSource source = VIRTUAL_SOURCE_NONE;
+    uint8_t found = 0U;
+
+    if (interval > g_virtualDiagnosticState.config.max_tick_us)
+    {
+        g_virtualDiagnosticState.fault = AF_VIRTUAL_TICK_LATE;
+        source = VIRTUAL_SOURCE_TICK;
+    }
+    if (g_virtualPhysicalCheck != 0U)
+    {
+        int32_t expectedSteps = g_afPhysicalOutput != 0U ?
+            (CLOSED_LOOP_COMMAND_SIGN < 0.0f ? -g_virtualDiagnosticState.position_steps :
+                                              g_virtualDiagnosticState.position_steps) :
+            g_virtualPhysicalInitialSteps;
+        uint32_t detail = (UpperLimitPressed() != 0U ? 1U : 0U) |
+                          (LowerLimitPressed() != 0U ? 2U : 0U) |
+                          (g_homed == 0U || g_travelSteps != g_virtualPhysicalTravelSteps ||
+                           !isfinite(g_stepsPerMm) || fabsf(g_stepsPerMm - 40.0f) > 0.0001f ||
+                           g_positionSteps != expectedSteps ? 4U : 0U) |
+                          (g_closedLoopFault != 0U ? 8U : 0U) |
+                          (g_afPhysicalOutput != 0U &&
+                           (PhysicalCommissioningReady() == 0U ||
+                            (g_afPhysicalAuthorized == 0U &&
+                             (g_afPhysicalBraking == 0U || g_virtualLiveBrakeReason == 0U)) ||
+                            g_pendulumAngleSafetyAvailable == 0U || g_angleZeroValid == 0U) ? 16U : 0U);
+        if (detail != 0U)
+        {
+            if (g_afPhysicalOutput != 0U && (detail & 3U) != 0U)
+            {
+                g_closedLoopFault = (detail & 1U) != 0U ? 1U : 2U;
+                g_closedLoopFaultPending = 1U;
+            }
+            if (source == VIRTUAL_SOURCE_NONE)
+            {
+                g_virtualDiagnosticState.fault = AF_VIRTUAL_INVALID_INPUT;
+                source = VIRTUAL_SOURCE_PHYSICAL_INTERLOCK;
+                VirtualDiagnosticCaptureFault(source, detail, now, interval, commandUs, planIndex,
+                                              desired, position, velocity, acceleration, target);
+            }
+        }
+        if (g_afPhysicalOutput != 0U && g_virtualLiveBrakeReason == 0U &&
+            source == VIRTUAL_SOURCE_NONE)
+        {
+            practical_af_lifecycle_t lifecycle = g_practicalAdaptiveFourier.lifecycle;
+            if (lifecycle != PRACTICAL_AF_ARMED_SHADOW)
+            {
+                if (lifecycle != PRACTICAL_AF_NORMAL_TERMINATION)
+                    VirtualDiagnosticCaptureFault(
+                        VIRTUAL_SOURCE_SHADOW,
+                        ((uint32_t)lifecycle << 16U) |
+                            (uint32_t)g_practicalAdaptiveFourier.fault_status,
+                        now, interval, now, UINT32_MAX, desired, position, velocity,
+                        acceleration, 0.0f);
+                g_virtualLiveBrakeReason =
+                    lifecycle == PRACTICAL_AF_NORMAL_TERMINATION ? 1U : 2U;
+                PhysicalRevokeExcitation();
+            }
+        }
+    }
+    if (g_uartRxOverflow != 0U ||
+        g_uartRxOverflowCount != g_virtualDiagnosticRxOverflows ||
+        g_uartErrors != g_virtualDiagnosticUartErrors)
+    {
+        if (source == VIRTUAL_SOURCE_NONE && g_virtualLiveBrakeReason == 0U)
+        {
+            uint32_t detail = (g_uartRxOverflow != 0U ? 1U : 0U) |
+                              (g_uartRxOverflowCount != g_virtualDiagnosticRxOverflows ? 2U : 0U) |
+                              (g_uartErrors != g_virtualDiagnosticUartErrors ? 4U : 0U);
+            VirtualDiagnosticCaptureFault(VIRTUAL_SOURCE_UART, detail, now, interval,
+                                          now, UINT32_MAX, desired, position, velocity,
+                                          acceleration, 0.0f);
+        }
+        g_virtualLiveBrakeReason = 2U;
+        PhysicalRevokeExcitation();
+    }
+
+    if (g_virtualDiagnosticState.fault == AF_VIRTUAL_OK &&
+        g_virtualLiveBrakeReason != 0U)
+    {
+        float dt = (float)interval * 0.000001f;
+        float delta = 2000.0f * dt;
+        float nextVelocity;
+        g_virtualLiveBraking = 1U;
+        if (velocity > 0.0f)
+            nextVelocity = fmaxf(0.0f, velocity - delta);
+        else
+            nextVelocity = fminf(0.0f, velocity + delta);
+        position += 0.5f * (velocity + nextVelocity) * dt;
+        acceleration = dt > 0.0f ? (nextVelocity - velocity) / dt : 0.0f;
+        velocity = nextVelocity;
+        if (!isfinite(position) || position < -g_virtualLiveStrokeMm ||
+            position > g_virtualLiveStrokeMm)
+        {
+            g_virtualDiagnosticState.fault = AF_VIRTUAL_POSITION_ERROR;
+            source = VIRTUAL_SOURCE_BRAKE_STROKE;
+        }
+    }
+    else if (g_virtualDiagnosticState.fault == AF_VIRTUAL_OK)
+    {
+        for (i = 0U; i < 2U; i++)
+        {
+            if (g_virtualLivePlanValid[i] != 0U &&
+                now - g_virtualLivePlans[i].start_us < 5000U)
+            {
+                if (af_virtual_evaluate_plan(&g_virtualLivePlans[i], now, &position,
+                                             &velocity, &acceleration) != 0)
+                {
+                    g_virtualDiagnosticState.fault = AF_VIRTUAL_INVALID_INPUT;
+                    source = VIRTUAL_SOURCE_PLAN_EVALUATION;
+                }
+                commandUs = g_virtualLivePlans[i].measurement_us;
+                planIndex = g_virtualLivePlans[i].index;
+                planStartUs = g_virtualLivePlans[i].start_us;
+                target = g_virtualLivePlans[i].target_mm;
+                found = 1U;
+                break;
+            }
+        }
+        if (!found && (int32_t)(now - g_virtualLiveFirstStartUs) >= 0)
+        {
+            g_virtualDiagnosticState.fault = AF_VIRTUAL_STALE;
+            source = VIRTUAL_SOURCE_PLAN_MISSING;
+        }
+        if (found && (!isfinite(position) ||
+                      position < -g_virtualLiveStrokeMm - 0.0001f ||
+                      position > g_virtualLiveStrokeMm + 0.0001f ||
+                      fabsf(velocity) > 127.325f || fabsf(acceleration) > 2000.1f))
+        {
+            g_virtualDiagnosticState.fault = AF_VIRTUAL_INVALID_INPUT;
+            if (source == VIRTUAL_SOURCE_NONE)
+                source = VIRTUAL_SOURCE_PLAN_LIMIT;
+        }
+    }
+
+    if (g_virtualDiagnosticState.fault == AF_VIRTUAL_OK)
+    {
+        float steps = position * 40.0f;
+        desired = (int32_t)(steps + (steps >= 0.0f ? 0.5f : -0.5f));
+        if (g_afPhysicalOutput != 0U)
+        {
+            int32_t strokeSteps = (int32_t)floorf(g_virtualLiveStrokeMm * 40.0f);
+            if (desired > strokeSteps) desired = strokeSteps;
+            if (desired < -strokeSteps) desired = -strokeSteps;
+        }
+        g_virtualLivePositionMm = position;
+        g_virtualLiveVelocityMmS = velocity;
+        g_virtualLiveAccelerationMmS2 = acceleration;
+        g_virtualLivePositionValid = 1U;
+    }
+    else
+        g_virtualLiveBrakeReason = 2U;
+    if (g_afPhysicalOutput != 0U)
+    {
+        af_virtual_state_t before = g_virtualDiagnosticState;
+        edge = af_virtual_tick(&g_virtualDiagnosticState, now, desired, commandUs, 1);
+        if (edge != AF_VIRTUAL_NO_EDGE)
+        {
+            uint32_t detail = PhysicalApplyEdge(edge, commandUs, planStartUs, found);
+            if (detail != 0U)
+            {
+                if ((detail & 3U) != 0U)
+                {
+                    g_closedLoopFault = (detail & 1U) != 0U ? 1U : 2U;
+                    g_closedLoopFaultPending = 1U;
+                }
+                g_virtualDiagnosticState = before;
+                g_virtualDiagnosticState.fault = AF_VIRTUAL_INVALID_INPUT;
+                source = VIRTUAL_SOURCE_PHYSICAL_INTERLOCK;
+                VirtualDiagnosticCaptureFault(source, detail, now, interval, commandUs,
+                                              planIndex, desired, position, velocity,
+                                              acceleration, target);
+                edge = AF_VIRTUAL_NO_EDGE;
+            }
+        }
+    }
+    else
+        edge = af_virtual_tick(&g_virtualDiagnosticState, now, desired, commandUs, 1);
+    if (source == VIRTUAL_SOURCE_NONE && g_virtualDiagnosticState.fault != AF_VIRTUAL_OK)
+        source = VIRTUAL_SOURCE_SCHEDULER;
+    if (source != VIRTUAL_SOURCE_NONE)
+        VirtualDiagnosticCaptureFault(source, 0U, now, interval, commandUs, planIndex,
+                                      desired, position, velocity, acceleration, target);
+    if (g_afPhysicalOutput != 0U)
+    {
+        uint32_t edgeUs = now;
+        if (edge == AF_VIRTUAL_DIR_POSITIVE || edge == AF_VIRTUAL_DIR_NEGATIVE)
+            edgeUs = g_virtualDiagnosticState.last_dir_us;
+        else if (edge == AF_VIRTUAL_STEP_RISE)
+            edgeUs = g_virtualDiagnosticState.last_rise_us;
+        else if (edge == AF_VIRTUAL_STEP_FALL)
+            edgeUs = g_virtualDiagnosticState.last_fall_us;
+        VirtualDiagnosticRecordEdge(edge, edgeUs - g_virtualDiagnosticStartUs);
+    }
+    else
+        VirtualDiagnosticRecordEdge(edge, now - g_virtualDiagnosticStartUs);
+    if (g_virtualDiagnosticState.fault != AF_VIRTUAL_OK)
+        g_virtualLiveBrakeReason = 2U;
+    if (g_afPhysicalOutput != 0U && g_virtualDiagnosticState.fault != AF_VIRTUAL_OK)
+    {
+        g_virtualDiagnosticEnd = 3U;
+        VirtualStepDiagnosticStop();
+        return;
+    }
+    if (g_virtualDiagnosticState.high == 0U &&
+        (g_virtualDiagnosticState.fault != AF_VIRTUAL_OK ||
+         (g_virtualLiveBraking != 0U && velocity == 0.0f &&
+          g_virtualDiagnosticState.position_steps == desired)))
+    {
+        g_virtualDiagnosticEnd = g_virtualLiveBrakeReason == 1U &&
+                                 g_virtualDiagnosticState.fault == AF_VIRTUAL_OK ? 2U : 3U;
+        VirtualStepDiagnosticStop();
+    }
+}
+
+static void VirtualStepDiagnosticOnTimer(void)
+{
+    uint32_t cycleStart = DWT->CYCCNT;
+    uint32_t now = TIM2->CNT;
+    uint32_t elapsed = now - g_virtualDiagnosticStartUs;
+    uint32_t interval = now - g_virtualDiagnosticLastTickUs;
+    uint32_t phase;
+    int32_t desired;
+    af_virtual_edge_t edge;
+
+    if (g_virtualDiagnosticRunning == 0U)
+        return;
+    if (interval > g_virtualDiagnosticMaxTickUs)
+        g_virtualDiagnosticMaxTickUs = interval;
+    g_virtualDiagnosticLastTickUs = now;
+    g_virtualDiagnosticTicks++;
+    if (g_virtualDiagnosticLive != 0U)
+    {
+        VirtualLiveOnTimer(now, interval);
+        if (g_virtualDiagnosticRunning != 0U)
+            VirtualStepDiagnosticSchedule();
+        {
+            uint32_t cycles = DWT->CYCCNT - cycleStart;
+            g_virtualDiagnosticCycles += cycles;
+            g_virtualDiagnosticTimedTicks++;
+            if (cycles > g_virtualDiagnosticMaxCycles)
+                g_virtualDiagnosticMaxCycles = cycles;
+        }
+        return;
+    }
+    if ((elapsed >= 1000000U || g_virtualDiagnosticStopRequested != 0U) &&
+        g_virtualDiagnosticState.high == 0U)
+    {
+        (void)af_virtual_tick(&g_virtualDiagnosticState, now,
+                              g_virtualDiagnosticState.position_steps, now,
+                              g_uartRxOverflow == 0U &&
+                              g_uartRxOverflowCount == g_virtualDiagnosticRxOverflows &&
+                              g_uartErrors == g_virtualDiagnosticUartErrors);
+        g_virtualDiagnosticEnd = g_virtualDiagnosticState.fault != AF_VIRTUAL_OK ? 3U :
+                                 g_virtualDiagnosticStopRequested != 0U ? 2U : 1U;
+        VirtualStepDiagnosticStop();
+        return;
+    }
+    if (elapsed >= 1000000U || g_virtualDiagnosticStopRequested != 0U)
+        desired = g_virtualDiagnosticState.position_steps;
+    else
+    {
+        phase = (elapsed / 300U) % 400U;
+        if (phase < 100U)
+            desired = (int32_t)phase;
+        else if (phase < 300U)
+            desired = 200 - (int32_t)phase;
+        else
+            desired = (int32_t)phase - 400;
+    }
+    edge = af_virtual_tick(&g_virtualDiagnosticState, now, desired, now,
+                           g_uartRxOverflow == 0U &&
+                           g_uartRxOverflowCount == g_virtualDiagnosticRxOverflows &&
+                           g_uartErrors == g_virtualDiagnosticUartErrors);
+    VirtualDiagnosticRecordEdge(edge, elapsed);
+    if (g_virtualDiagnosticState.fault != AF_VIRTUAL_OK &&
+        g_virtualDiagnosticState.high == 0U)
+    {
+        g_virtualDiagnosticEnd = 3U;
+        VirtualStepDiagnosticStop();
+        return;
+    }
+    VirtualStepDiagnosticSchedule();
+    {
+        uint32_t cycles = DWT->CYCCNT - cycleStart;
+        g_virtualDiagnosticCycles += cycles;
+        g_virtualDiagnosticTimedTicks++;
+        if (cycles > g_virtualDiagnosticMaxCycles)
+            g_virtualDiagnosticMaxCycles = cycles;
+    }
+}
+
+static void VirtualStepDiagnosticStart(uint8_t live)
+{
+    uint32_t primask;
+    uint32_t now;
+    af_virtual_config_t config = g_virtualDiagnosticConfig;
+    v4_limits_t limits;
+    int32_t initialSteps = 0;
+    if (g_virtualDiagnosticSession != 0U || !g_afTimingReady ||
+        PracticalAfIsActive() != 0U || PivotMotionIsActive() != 0U ||
+        ClosedLoopActuatorIsActive() != 0U || ReturnToZeroIsActive() != 0U ||
+        g_parametricTestRunning != 0U || g_liveTelemetry != 0U || g_recording != 0U ||
+        g_uartRxOverflow != 0U || g_closedLoopFault != 0U ||
+        g_closedLoopActuatorPhase != CLOSED_LOOP_PHASE_IDLE ||
+        (TIM6->CR1 & TIM_CR1_CEN) != 0U || (TIM7->CR1 & TIM_CR1_CEN) != 0U)
+    {
+        UartPrint("virtual test rejected: controller, timer, UART or interlock busy\r\n");
+        return;
+    }
+    if (live != 0U &&
+        (!g_practicalAdaptiveFourier.config.shadow_mode ||
+         g_practicalAdaptiveFourier.config.stroke_mm > 7.5f))
+    {
+        UartPrint("virtual live rejected: shadow required and stroke must not exceed 7.5 mm\r\n");
+        return;
+    }
+    if (live == 3U &&
+        (PhysicalCommissioningReady() == 0U || g_afPhysicalRequested == 0U ||
+         g_afPhysicalAuthorized == 0U))
+    {
+        UartPrint("af physical rejected: commissioning authorization locked\r\n");
+        return;
+    }
+    if (live == 2U || live == 3U)
+    {
+        int32_t safeHalfSteps = (int32_t)(g_travelSteps / 2U) - 80;
+        if (g_homed == 0U || !isfinite(g_stepsPerMm) ||
+            fabsf(g_stepsPerMm - 40.0f) > 0.0001f || safeHalfSteps <= 0 ||
+            ceilf(g_practicalAdaptiveFourier.config.stroke_mm * 40.0f) > (float)safeHalfSteps ||
+            g_positionSteps < -safeHalfSteps || g_positionSteps > safeHalfSteps ||
+            fabsf((float)g_positionSteps / 40.0f) > g_practicalAdaptiveFourier.config.stroke_mm ||
+            UpperLimitPressed() != 0U || LowerLimitPressed() != 0U)
+        {
+            UartPrint("physical check rejected: home, 40 steps/mm, travel, position or limit switch\r\n");
+            return;
+        }
+        initialSteps = CLOSED_LOOP_COMMAND_SIGN < 0.0f ? -g_positionSteps : g_positionSteps;
+    }
+    if (live != 0U)
+        UartPrint("virtual live initializing\r\n");
+    limits.min_position_mm = -(double)g_practicalAdaptiveFourier.config.stroke_mm;
+    limits.max_position_mm = (double)g_practicalAdaptiveFourier.config.stroke_mm;
+    /* Retain the conservative ceiling based on the former 50 us tick. */
+    uint32_t nominalPeriodUs = ((config.min_step_period_us + 49U) / 50U) * 50U;
+    if (nominalPeriodUs == 0U)
+    {
+        UartPrint("virtual live rejected: invalid step period\r\n");
+        return;
+    }
+    limits.max_velocity_mm_s = fmin(127.324, 25000.0 / (double)nominalPeriodUs);
+    limits.max_acceleration_mm_s2 = 2000.0;
+    limits.period_s = 0.005;
+    if (live != 0U && v4_init(&g_virtualLiveTrajectory, &limits,
+                              (double)initialSteps / 40.0) != 0)
+    {
+        UartPrint("virtual live rejected: trajectory configuration invalid\r\n");
+        return;
+    }
+    if (live != 0U)
+        config.max_command_age_us = 10500U;
+    primask = __get_PRIMASK();
+    __disable_irq();
+    if (g_tim6TrajectoryOwner != TIM6_TRAJECTORY_OWNER_NONE ||
+        g_closedLoopActuatorPhase != CLOSED_LOOP_PHASE_IDLE ||
+        (TIM6->CR1 & TIM_CR1_CEN) != 0U || (TIM7->CR1 & TIM_CR1_CEN) != 0U ||
+        ((live == 2U || live == 3U) &&
+         (g_homed == 0U || !isfinite(g_stepsPerMm) ||
+          fabsf(g_stepsPerMm - 40.0f) > 0.0001f ||
+          (int64_t)g_positionSteps !=
+              (CLOSED_LOOP_COMMAND_SIGN < 0.0f ? -(int64_t)initialSteps : (int64_t)initialSteps) ||
+          (int32_t)(g_travelSteps / 2U) - 80 <
+              (int32_t)ceilf(g_practicalAdaptiveFourier.config.stroke_mm * 40.0f) ||
+          g_closedLoopFault != 0U || UpperLimitPressed() != 0U || LowerLimitPressed() != 0U ||
+          (live == 3U &&
+           (PhysicalCommissioningReady() == 0U || g_afPhysicalAuthorized == 0U)))))
+    {
+        if (primask == 0U)
+            __enable_irq();
+        UartPrint("virtual test rejected: timer reservation lost\r\n");
+        return;
+    }
+    now = TIM2->CNT;
+    if (af_virtual_init(&g_virtualDiagnosticState, &config, initialSteps, now) != 0)
+    {
+        if (primask == 0U)
+            __enable_irq();
+        UartPrint("virtual test rejected: invalid timing configuration\r\n");
+        return;
+    }
+    g_virtualDiagnosticStartUs = g_virtualDiagnosticLastTickUs = now;
+    g_virtualDiagnosticEdgesRecorded = g_virtualDiagnosticEdgeCount = 0U;
+    g_virtualDiagnosticTicks = g_virtualDiagnosticTimedTicks = g_virtualDiagnosticMaxTickUs = 0U;
+    g_virtualDiagnosticMaxCycles = 0U;
+    g_virtualDiagnosticCaptureReversal = g_virtualDiagnosticReversalSeen = 0U;
+    g_virtualDiagnosticEnd = 0U;
+    g_virtualDiagnosticStopRequested = 0U;
+    g_virtualDiagnosticUartErrors = g_uartErrors;
+    g_virtualDiagnosticRxOverflows = g_uartRxOverflowCount;
+    g_virtualDiagnosticLive = live;
+    g_virtualPhysicalCheck = live == 2U || live == 3U ? 1U : 0U;
+    g_afPhysicalOutput = live == 3U ? 1U : 0U;
+    g_afPhysicalBraking = 0U;
+    g_afPhysicalStepHigh = 0U;
+    g_virtualPhysicalInitialSteps = g_positionSteps;
+    g_virtualPhysicalTravelSteps = g_travelSteps;
+    g_virtualLiveStrokeMm = g_practicalAdaptiveFourier.config.stroke_mm;
+    g_virtualLiveStarted = g_virtualLiveBrakeReason = g_virtualLiveBraking = 0U;
+    g_virtualLivePositionValid = g_virtualLiveHaveIndex = g_virtualLiveFaultReported = 0U;
+    g_virtualLivePositionMm = (float)initialSteps / 40.0f;
+    g_virtualLiveVelocityMmS = g_virtualLiveAccelerationMmS2 = 0.0f;
+    g_virtualLivePlanValid[0] = g_virtualLivePlanValid[1] = 0U;
+    g_virtualDiagnosticCycles = 0U;
+    memset(&g_virtualFaultSnapshot, 0, sizeof(g_virtualFaultSnapshot));
+    af_virtual_metrics_reset(&g_virtualLiveMetrics);
+    g_virtualLivePeakPlannedVelocity = g_virtualLivePeakPlannedAcceleration = 0.0f;
+    g_virtualDiagnosticSession = 1U;
+    g_virtualDiagnosticRunning = live == 0U ? 1U : 0U;
+    TIM6->SR = 0U;
+    HAL_NVIC_ClearPendingIRQ(TIM6_DAC_IRQn);
+    g_tim6TrajectoryOwner = live == 3U ? TIM6_TRAJECTORY_OWNER_AF_PHYSICAL :
+                                        TIM6_TRAJECTORY_OWNER_VIRTUAL_DIAGNOSTIC;
+    if (live == 3U)
+        HAL_GPIO_WritePin(STEP_PORT, STEP_PIN, ActiveState(0U));
+    if (live == 0U)
+        VirtualStepDiagnosticSchedule();
+    if (primask == 0U)
+        __enable_irq();
+    UartPrint(live == 3U ?
+              "af physical prepared: acquire PLL and explicitly arm\r\n" :
+              live == 2U ?
+              "physical check prepared: simulated motor only; STEP/DIR GPIO untouched\r\n" :
+              live != 0U ?
+              "virtual live prepared: start and arm shadow; STEP/DIR GPIO untouched\r\n" :
+              "virtual test started: synthetic only; STEP/DIR GPIO untouched\r\n");
+}
+
+static void VirtualLiveFail(VirtualFaultSource source, uint32_t detail)
+{
+    uint32_t primask = __get_PRIMASK();
+    uint32_t now;
+    __disable_irq();
+    now = TIM2->CNT;
+    VirtualDiagnosticCaptureFault(source, detail, now, now - g_virtualDiagnosticLastTickUs,
+                                  now, g_virtualLiveHaveIndex != 0U ?
+                                           g_virtualLiveLastIndex : UINT32_MAX,
+                                  g_virtualDiagnosticState.position_steps,
+                                  g_virtualLivePositionMm, g_virtualLiveVelocityMmS,
+                                  g_virtualLiveAccelerationMmS2,
+                                  g_practicalAdaptiveFourier.raw_fourier_m * 1000.0f);
+    g_virtualLiveBrakeReason = 2U;
+    PhysicalRevokeExcitation();
+    if (g_virtualDiagnosticRunning == 0U)
+    {
+        g_virtualLiveStarted = 1U;
+        g_virtualDiagnosticEnd = 3U;
+        VirtualStepDiagnosticStop();
+    }
+    if (primask == 0U)
+        __enable_irq();
+}
+
+static void VirtualLiveRequestBrake(uint8_t reason)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    if (reason == 2U || g_virtualLiveBrakeReason == 0U)
+        g_virtualLiveBrakeReason = reason;
+    PhysicalRevokeExcitation();
+    if (primask == 0U)
+        __enable_irq();
+}
+
+static void VirtualLivePublish(uint64_t scheduled, uint64_t measured, uint32_t index)
+{
+    af_virtual_plan_t plan;
+    uint32_t now;
+    uint32_t primask;
+    uint32_t slot = index & 1U;
+    if (g_virtualDiagnosticSession == 0U || g_virtualDiagnosticLive == 0U ||
+        g_virtualLiveBrakeReason != 0U)
+        return;
+    if (g_virtualLiveHaveIndex != 0U && index != g_virtualLiveLastIndex + 1U)
+    {
+        VirtualLiveFail(VIRTUAL_SOURCE_PUBLISH_SEQUENCE, index);
+        return;
+    }
+    if (af_virtual_prepare_plan(&g_virtualLiveTrajectory,
+                                (double)g_practicalAdaptiveFourier.raw_fourier_m * 1000.0,
+                                (uint32_t)(scheduled + 5000U), (uint32_t)measured,
+                                index, &plan) != 0)
+    {
+        VirtualLiveFail(VIRTUAL_SOURCE_PUBLISH_PLAN, index);
+        return;
+    }
+    for (uint32_t i = 0U; i < plan.count; i++)
+    {
+        float velocity = plan.segments[i].velocity_mm_s;
+        float acceleration = plan.segments[i].acceleration_mm_s2;
+        float endVelocity = velocity + acceleration * plan.segments[i].duration_s;
+        g_virtualLivePeakPlannedVelocity = fmaxf(
+            g_virtualLivePeakPlannedVelocity, fmaxf(fabsf(velocity), fabsf(endVelocity)));
+        g_virtualLivePeakPlannedAcceleration = fmaxf(
+            g_virtualLivePeakPlannedAcceleration, fabsf(acceleration));
+    }
+    now = TIM2->CNT;
+    if ((int32_t)(plan.start_us - now) <= 0)
+    {
+        VirtualLiveFail(VIRTUAL_SOURCE_PUBLISH_LATE, index);
+        return;
+    }
+    primask = __get_PRIMASK();
+    __disable_irq();
+    if (g_virtualLiveBrakeReason == 0U &&
+        (g_virtualLiveStarted == 0U || g_virtualDiagnosticRunning != 0U))
+    {
+        g_virtualLivePlans[slot] = plan;
+        g_virtualLivePlanValid[slot] = 1U;
+        g_virtualLiveLastIndex = index;
+        g_virtualLiveHaveIndex = 1U;
+        if (g_virtualLiveStarted == 0U)
+        {
+            g_virtualLiveFirstStartUs = plan.start_us;
+            g_virtualDiagnosticStartUs = g_virtualDiagnosticLastTickUs = now;
+            g_virtualDiagnosticState.last_tick_us = now;
+            g_virtualDiagnosticRunning = g_virtualLiveStarted = 1U;
+            VirtualStepDiagnosticSchedule();
+        }
+    }
+    if (primask == 0U)
+        __enable_irq();
+}
+
+static void VirtualLiveService(void)
+{
+    if (g_virtualDiagnosticSession == 0U || g_virtualDiagnosticLive == 0U)
+        return;
+    if (g_virtualLiveStarted == 0U)
+    {
+        if (g_afPhysicalOutput != 0U)
+        {
+            uint32_t detail = (UpperLimitPressed() != 0U ? 1U : 0U) |
+                              (LowerLimitPressed() != 0U ? 2U : 0U) |
+                              (g_homed == 0U || g_closedLoopFault != 0U ||
+                               g_pendulumAngleSafetyAvailable == 0U || g_angleZeroValid == 0U ||
+                               PhysicalCommissioningReady() == 0U ? 16U : 0U) |
+                              (g_practicalAdaptiveFourier.lifecycle == PRACTICAL_AF_FAULTED ||
+                               g_practicalAdaptiveFourier.lifecycle == PRACTICAL_AF_INHIBITED ? 64U : 0U);
+            if (detail != 0U)
+            {
+                PhysicalEmergencyStop(detail);
+                if (PracticalAfIsActive() != 0U)
+                    practical_af_fault(&g_practicalAdaptiveFourier, ADAPTIVE_PLL_INPUT_REJECTED);
+            }
+        }
+        return;
+    }
+    if (g_virtualLiveBrakeReason == 0U &&
+        g_practicalAdaptiveFourier.lifecycle != PRACTICAL_AF_ARMED_SHADOW)
+    {
+        uint32_t primask = __get_PRIMASK();
+        __disable_irq();
+        if (g_virtualLiveBrakeReason == 0U)
+        {
+            if (g_practicalAdaptiveFourier.lifecycle != PRACTICAL_AF_NORMAL_TERMINATION)
+            {
+                uint32_t now = TIM2->CNT;
+                VirtualDiagnosticCaptureFault(
+                    VIRTUAL_SOURCE_SHADOW,
+                    ((uint32_t)g_practicalAdaptiveFourier.lifecycle << 16U) |
+                        (uint32_t)g_practicalAdaptiveFourier.fault_status,
+                    now, now - g_virtualDiagnosticLastTickUs, now,
+                    g_virtualLiveLastIndex, g_virtualDiagnosticState.position_steps,
+                    g_virtualLivePositionMm, g_virtualLiveVelocityMmS,
+                    g_virtualLiveAccelerationMmS2,
+                    g_practicalAdaptiveFourier.raw_fourier_m * 1000.0f);
+            }
+            g_virtualLiveBrakeReason =
+                g_practicalAdaptiveFourier.lifecycle == PRACTICAL_AF_NORMAL_TERMINATION ? 1U : 2U;
+            PhysicalRevokeExcitation();
+        }
+        if (primask == 0U)
+            __enable_irq();
+    }
+    if (g_virtualLiveBrakeReason == 2U && PracticalAfIsActive() != 0U &&
+        g_virtualLiveFaultReported == 0U)
+    {
+        g_virtualLiveFaultReported = 1U;
+        practical_af_fault(&g_practicalAdaptiveFourier, ADAPTIVE_PLL_INPUT_REJECTED);
+        UartPrint("virtual live fault: shadow faulted; explicit restart required\r\n");
+    }
+}
+
+static void VirtualStepDiagnosticEdges(void)
+{
+    char msg[100];
+    if (g_virtualDiagnosticRunning != 0U)
+    {
+        UartPrint("virtual test running; edges available after stop\r\n");
+        return;
+    }
+    for (uint32_t i = 0U; i < g_virtualDiagnosticEdgesRecorded; i++)
+    {
+        const VirtualDiagnosticEdge *edge = &g_virtualDiagnosticEdges[i];
+        snprintf(msg, sizeof(msg), "virtual_edge,%lu,%u,%ld\r\n",
+                 (unsigned long)edge->time_us, (unsigned int)edge->edge,
+                 (long)edge->position_steps);
+        UartPrint(msg);
+    }
+}
+
+static const char *VirtualFaultSourceName(VirtualFaultSource source)
+{
+    switch (source)
+    {
+    case VIRTUAL_SOURCE_TICK: return "tick";
+    case VIRTUAL_SOURCE_BRAKE_STROKE: return "brake_stroke";
+    case VIRTUAL_SOURCE_PLAN_MISSING: return "plan_missing";
+    case VIRTUAL_SOURCE_PLAN_EVALUATION: return "plan_evaluation";
+    case VIRTUAL_SOURCE_PLAN_LIMIT: return "plan_limit";
+    case VIRTUAL_SOURCE_SCHEDULER: return "step_scheduler";
+    case VIRTUAL_SOURCE_PUBLISH_SEQUENCE: return "publish_sequence";
+    case VIRTUAL_SOURCE_PUBLISH_PLAN: return "publish_plan";
+    case VIRTUAL_SOURCE_PUBLISH_LATE: return "publish_late";
+    case VIRTUAL_SOURCE_METRICS: return "metrics";
+    case VIRTUAL_SOURCE_UART: return "uart";
+    case VIRTUAL_SOURCE_SHADOW: return "shadow";
+    case VIRTUAL_SOURCE_PHYSICAL_INTERLOCK: return "physical_interlock";
+    default: return "unknown";
+    }
+}
+
+static void VirtualStepDiagnosticFault(void)
+{
+    char msg[240];
+    if (g_virtualDiagnosticRunning != 0U || PracticalAfIsActive() != 0U)
+    {
+        UartPrint("virtual fault report available after stop\r\n");
+        return;
+    }
+    if (g_virtualFaultSnapshot.valid == 0U)
+    {
+        UartPrint("virtual_fault none\r\n");
+        return;
+    }
+    snprintf(msg, sizeof(msg),
+             "virtual_fault source=%s code=%lu detail=%lu time_us=%lu tick_us=%lu age_us=%lu plan=%lu\r\n",
+             VirtualFaultSourceName(g_virtualFaultSnapshot.source),
+             (unsigned long)g_virtualFaultSnapshot.virtualFault,
+             (unsigned long)g_virtualFaultSnapshot.detail,
+             (unsigned long)g_virtualFaultSnapshot.nowUs,
+             (unsigned long)g_virtualFaultSnapshot.intervalUs,
+             (unsigned long)g_virtualFaultSnapshot.commandAgeUs,
+             (unsigned long)g_virtualFaultSnapshot.planIndex);
+    UartPrint(msg);
+    snprintf(msg, sizeof(msg),
+             "virtual_fault_state desired=%ld commanded=%ld high=%u rise_us=%lu fall_us=%lu ref_mm=%.6g plan_v_mm_s=%.6g plan_a_mm_s2=%.6g target_mm=%.6g\r\n",
+             (long)g_virtualFaultSnapshot.desiredSteps,
+             (long)g_virtualFaultSnapshot.positionSteps,
+             (unsigned int)g_virtualFaultSnapshot.stepHigh,
+             (unsigned long)g_virtualFaultSnapshot.lastRiseUs,
+             (unsigned long)g_virtualFaultSnapshot.lastFallUs,
+             (double)g_virtualFaultSnapshot.referenceMm,
+             (double)g_virtualFaultSnapshot.velocityMmS,
+             (double)g_virtualFaultSnapshot.accelerationMmS2,
+             (double)g_virtualFaultSnapshot.targetMm);
+    UartPrint(msg);
+}
+
+static void VirtualStepDiagnosticReport(void)
+{
+    char msg[180];
+    if (g_virtualDiagnosticRunning != 0U)
+    {
+        UartPrint("virtual test running; report available after stop\r\n");
+        return;
+    }
+    snprintf(msg, sizeof(msg),
+             "virtual_test end=%u ticks=%lu edges=%lu fault=%u max_tick_us=%lu max_cycles=%lu position_steps=%ld\r\n",
+             (unsigned int)g_virtualDiagnosticEnd,
+             (unsigned long)g_virtualDiagnosticTicks,
+             (unsigned long)g_virtualDiagnosticEdgeCount,
+             (unsigned int)g_virtualDiagnosticState.fault,
+             (unsigned long)g_virtualDiagnosticMaxTickUs,
+             (unsigned long)g_virtualDiagnosticMaxCycles,
+             (long)g_virtualDiagnosticState.position_steps);
+    UartPrint(msg);
+    if (g_virtualPhysicalCheck != 0U && g_afPhysicalOutput == 0U)
+    {
+        int32_t simulatedMotorSteps = CLOSED_LOOP_COMMAND_SIGN < 0.0f ?
+            -g_virtualDiagnosticState.position_steps : g_virtualDiagnosticState.position_steps;
+        snprintf(msg, sizeof(msg),
+                 "physical_check authorized=0 simulated_motor_steps=%ld initial_commanded_steps=%ld gpio_edges=0\r\n",
+                 (long)simulatedMotorSteps, (long)g_virtualPhysicalInitialSteps);
+        UartPrint(msg);
+    }
+    else if (g_afPhysicalOutput != 0U)
+    {
+        snprintf(msg, sizeof(msg),
+                 "physical_backend authorized=%u commanded_steps=%ld initial_commanded_steps=%ld\r\n",
+                 (unsigned int)g_afPhysicalAuthorized, (long)g_positionSteps,
+                 (long)g_virtualPhysicalInitialSteps);
+        UartPrint(msg);
+    }
+    snprintf(msg, sizeof(msg),
+             "virtual_timing provisional=1 high_us=%lu low_us=%lu setup_us=%lu hold_us=%lu min_period_us=%lu\r\n",
+             (unsigned long)g_virtualDiagnosticConfig.high_us,
+             (unsigned long)g_virtualDiagnosticConfig.low_us,
+             (unsigned long)g_virtualDiagnosticConfig.dir_setup_us,
+             (unsigned long)g_virtualDiagnosticConfig.dir_hold_us,
+             (unsigned long)g_virtualDiagnosticConfig.min_step_period_us);
+    UartPrint(msg);
+    if (g_virtualDiagnosticLive != 0U)
+    {
+        af_virtual_metrics_result_t result;
+        if (g_virtualDiagnosticTimedTicks != 0U && g_afClockHz != 0U)
+        {
+            double cyclesPerUs = (double)g_afClockHz / 1000000.0;
+            snprintf(msg, sizeof(msg),
+                     "%s mean_us=%.2f max_us=%.2f timed=%lu\r\n",
+                     g_afPhysicalOutput != 0U ? "physical_irq" : "virtual_irq",
+                     (double)g_virtualDiagnosticCycles /
+                         ((double)g_virtualDiagnosticTimedTicks * cyclesPerUs),
+                     (double)g_virtualDiagnosticMaxCycles / cyclesPerUs,
+                     (unsigned long)g_virtualDiagnosticTimedTicks);
+            UartPrint(msg);
+        }
+        else
+            UartPrint("virtual_irq unavailable: no timed interrupts\r\n");
+        snprintf(msg, sizeof(msg),
+                 "virtual_limits nominal_plan_v_mm_s=%.3f max_a_mm_s2=2000 driver_timing_approved=0\r\n",
+                 g_virtualLiveTrajectory.limits.max_velocity_mm_s);
+        UartPrint(msg);
+        if (af_virtual_metrics_result(&g_virtualLiveMetrics, &result) != 0)
+        {
+            UartPrint("virtual_metrics unavailable: no valid samples\r\n");
+            return;
+        }
+        snprintf(msg, sizeof(msg),
+                 "virtual_error n=%lu rms_cont_mm=%.3f max_cont_mm=%.3f rms_step_mm=%.3f max_step_mm=%.3f\r\n",
+                 (unsigned long)g_virtualLiveMetrics.samples,
+                 (double)result.rms_error[0], (double)result.max_error[0],
+                 (double)result.rms_error[1], (double)result.max_error[1]);
+        UartPrint(msg);
+        snprintf(msg, sizeof(msg),
+                 "virtual_quant_error rms_mm=%.4f max_mm=%.4f\r\n",
+                 (double)result.rms_error[2], (double)result.max_error[2]);
+        UartPrint(msg);
+        snprintf(msg, sizeof(msg),
+                 "virtual_peak_sampled raw_mm=%.3f cont_mm=%.3f step_mm=%.3f plan_v_mm_s=%.2f plan_a_mm_s2=%.1f\r\n",
+                 (double)g_virtualLiveMetrics.peak_displacement[0],
+                 (double)g_virtualLiveMetrics.peak_displacement[1],
+                 (double)g_virtualLiveMetrics.peak_displacement[2],
+                 (double)g_virtualLivePeakPlannedVelocity,
+                 (double)g_virtualLivePeakPlannedAcceleration);
+        UartPrint(msg);
+        snprintf(msg, sizeof(msg),
+                 "virtual_residual sampled_stroke_mm=%.4f plan_v_mm_s=%.4f plan_a_mm_s2=%.2f\r\n",
+                 (double)(g_virtualLiveMetrics.peak_displacement[1] - g_virtualLiveStrokeMm),
+                 (double)g_virtualLivePeakPlannedVelocity - 127.324,
+                 (double)g_virtualLivePeakPlannedAcceleration - 2000.0);
+        UartPrint(msg);
+        snprintf(msg, sizeof(msg),
+                 "virtual_sampled raw_v=%.2f raw_a=%.1f step_v=%.2f step_a=%.1f units=mm_s,mm_s2\r\n",
+                 (double)g_virtualLiveMetrics.peak_raw_velocity,
+                 (double)g_virtualLiveMetrics.peak_raw_acceleration,
+                 (double)g_virtualLiveMetrics.peak_step_velocity,
+                 (double)g_virtualLiveMetrics.peak_step_acceleration);
+        UartPrint(msg);
+        if (result.spectral_valid != 0U)
+        {
+            snprintf(msg, sizeof(msg),
+                     "virtual_spectral estimate=1 lag_cont_deg=%.2f lag_step_deg=%.2f thd_raw=%.3f thd_cont=%.3f thd_step=%.3f\r\n",
+                     (double)result.lag_deg[0], (double)result.lag_deg[1],
+                     (double)result.distortion[0], (double)result.distortion[1],
+                     (double)result.distortion[2]);
+            UartPrint(msg);
+        }
+        else
+            UartPrint("virtual_spectral unavailable: insufficient fundamental\r\n");
+        return;
+    }
+    VirtualStepDiagnosticEdges();
+}
+
 static void ClosedLoopActuatorStop(void)
 {
     uint32_t primask = __get_PRIMASK();
+    PhysicalEmergencyStop(64U);
     __disable_irq();
     TIM6->CR1 &= ~TIM_CR1_CEN;
     TIM6->SR = 0U;
@@ -4188,6 +5351,9 @@ static void PrintHelp(void)
     UartPrint("  sine <amp_mm> <frequency_hz> | sine stop\r\n");
     UartPrint("  af lp3|lp5 | af target <deg> | af stroke <mm>\r\n");
     UartPrint("  af duration 15|30|60 | af shadow 0|1 | af start|arm|stop|status|diag|config\r\n");
+    UartPrint("  af vtime <high> <low> <setup> <hold> | af vtest (synthetic, no GPIO)\r\n");
+    UartPrint("  af vlive | af pcheck | af vreport | af vfault | af vedges | af vexit (virtual only)\r\n");
+    UartPrint("  af mode physical|shadow | af authorize (physical commissioning locked)\r\n");
     UartPrint("DIAGNOSTICS:\r\n");
     UartPrint("  diag [param start|param stop|trajectory <amp> <freq> <duration>]\r\n");
     UartPrint("  param_trace 0|1 | ar_trace 0|10|20|...|50\r\n");
@@ -5537,6 +6703,16 @@ static uint64_t PracticalAfNowUs(void)
     return diag_timebase_update(&g_afTimebase, TIM2->CNT);
 }
 
+static uint8_t PracticalAfForegroundAllowed(void)
+{
+    uint64_t now;
+    if (PracticalAfIsActive() == 0U)
+        return 1U;
+    now = PracticalAfNowUs();
+    return g_afScheduler.period_us != 0U && now < g_afScheduler.next_slot_us &&
+           g_afScheduler.next_slot_us - now >= AF_COMMAND_SLACK_US;
+}
+
 static void FormatUint64Decimal(uint64_t value, char output[21])
 {
     char reverse[20];
@@ -5558,6 +6734,9 @@ static void UpdatePracticalAdaptiveFourier(void)
     uint32_t totalStart = DWT->CYCCNT;
     uint64_t now = PracticalAfNowUs();
     diag_schedule_result_t result;
+    float observedPosition = 0.0f, observedVelocity = 0.0f, observedAcceleration = 0.0f;
+    int32_t observedSteps = 0;
+    uint8_t observedValid = 0U;
     if (PracticalAfIsActive() == 0U)
         return;
     if (PivotMotionIsActive() != 0U || g_closedLoopFault != 0U ||
@@ -5577,7 +6756,27 @@ static void UpdatePracticalAdaptiveFourier(void)
         UartPrint("af fault: missed schedule slot; rearm required\r\n");
         return;
     }
-    now = PracticalAfNowUs();
+    if (g_virtualDiagnosticSession != 0U && g_virtualDiagnosticLive != 0U &&
+        g_virtualDiagnosticRunning != 0U)
+    {
+        uint32_t primask = __get_PRIMASK();
+        __disable_irq();
+        now = PracticalAfNowUs();
+        if (g_virtualLivePositionValid != 0U && g_virtualLiveBrakeReason == 0U &&
+            (uint32_t)now - g_virtualDiagnosticLastTickUs <=
+                g_virtualDiagnosticState.config.max_tick_us)
+        {
+            observedPosition = g_virtualLivePositionMm;
+            observedVelocity = g_virtualLiveVelocityMmS;
+            observedAcceleration = g_virtualLiveAccelerationMmS2;
+            observedSteps = g_virtualDiagnosticState.position_steps;
+            observedValid = 1U;
+        }
+        if (primask == 0U)
+            __enable_irq();
+    }
+    else
+        now = PracticalAfNowUs();
     {
         uint64_t startLateness = now - scheduled;
         if (startLateness > g_afMaxStartLatenessUs)
@@ -5614,9 +6813,25 @@ static void UpdatePracticalAdaptiveFourier(void)
     uint32_t controllerStart = DWT->CYCCNT;
     (void)practical_af_step(&g_practicalAdaptiveFourier, &sample);
     uint32_t controllerCycles = DWT->CYCCNT - controllerStart;
+    VirtualLiveService();
     g_afControllerCycles += controllerCycles;
     if (controllerCycles > g_afControllerMaxCycles)
         g_afControllerMaxCycles = controllerCycles;
+    if (g_practicalAdaptiveFourier.lifecycle == PRACTICAL_AF_ARMED_SHADOW)
+    {
+        VirtualLivePublish(scheduled, now, index);
+        if (observedValid != 0U && g_virtualLiveBrakeReason == 0U)
+        {
+            int metricsResult = af_virtual_metrics_add(
+                &g_virtualLiveMetrics, (uint32_t)now,
+                (float)g_practicalAdaptiveFourier.phase_rad,
+                g_practicalAdaptiveFourier.raw_fourier_m * 1000.0f,
+                observedPosition, (float)observedSteps / 40.0f,
+                observedVelocity, observedAcceleration);
+            if (metricsResult != 0)
+                VirtualLiveFail(VIRTUAL_SOURCE_METRICS, (uint32_t)metricsResult);
+        }
+    }
     if (g_afTrace != 0U && index % 20U == 0U)
     {
         char msg[240];
@@ -5661,15 +6876,59 @@ static void UpdatePracticalAdaptiveFourier(void)
     }
 }
 
+static uint8_t AppendAfStatus(char *buffer, size_t capacity, size_t *used, const char *text)
+{
+    size_t length = strlen(text);
+    if (length >= capacity - *used)
+        return 0U;
+    memcpy(buffer + *used, text, length);
+    *used += length;
+    buffer[*used] = '\0';
+    return 1U;
+}
+
 static void PrintPracticalAdaptiveFourierStatus(void)
 {
+    uint8_t physicalMotion = g_afPhysicalOutput != 0U && g_afPhysicalAuthorized != 0U &&
+                             PhysicalCommissioningReady() != 0U &&
+                             g_virtualLiveBrakeReason == 0U &&
+                             g_practicalAdaptiveFourier.lifecycle == PRACTICAL_AF_ARMED_SHADOW;
+    if (PracticalAfIsActive() != 0U)
+    {
+        char status[128] = {0};
+        size_t used = 0U;
+        if (!AppendAfStatus(status, sizeof(status), &used, "af_status lifecycle=") ||
+            !AppendAfStatus(status, sizeof(status), &used,
+                            PracticalAdaptiveFourierLifecycleName(g_practicalAdaptiveFourier.lifecycle)) ||
+            !AppendAfStatus(status, sizeof(status), &used,
+                            g_practicalAdaptiveFourier.config.shadow_mode ? " shadow=1" : " shadow=0") ||
+            !AppendAfStatus(status, sizeof(status), &used,
+                            (g_practicalAdaptiveFourier.motion_authorized || physicalMotion) ?
+                                " motion_authorized=1" : " motion_authorized=0") ||
+            !AppendAfStatus(status, sizeof(status), &used,
+                            g_practicalAdaptiveFourier.pll_valid ? " pll_valid=1" : " pll_valid=0") ||
+            !AppendAfStatus(status, sizeof(status), &used,
+                            g_practicalAdaptiveFourier.protection_stop ? " protection=1\r\n" : " protection=0\r\n"))
+            UartPrint("af status error: output too long\r\n");
+        else
+            UartPrint(status);
+        if (g_afPhysicalRequested != 0U || g_afPhysicalOutput != 0U)
+            UartPrint(PhysicalCommissioningReady() == 0U ?
+                      "af_physical mode=physical authorized=0 commissioning_locked=1\r\n" :
+                      g_afPhysicalAuthorized != 0U ?
+                      "af_physical mode=physical authorized=1 braking=0\r\n" :
+                      g_afPhysicalBraking != 0U ?
+                      "af_physical mode=physical authorized=0 braking=1\r\n" :
+                      "af_physical mode=physical authorized=0 braking=0\r\n");
+        return;
+    }
     char msg[260];
     snprintf(msg, sizeof(msg),
              "af_status lifecycle=%s shadow=%u motion_authorized=%u pll_valid=%u "
              "protection=%u lut_ready=%u schedule=%lu missed=%lu sensor_rejections=%lu controller_errors=%lu\r\n",
              PracticalAdaptiveFourierLifecycleName(g_practicalAdaptiveFourier.lifecycle),
              (unsigned int)g_practicalAdaptiveFourier.config.shadow_mode,
-             (unsigned int)g_practicalAdaptiveFourier.motion_authorized,
+             (unsigned int)(g_practicalAdaptiveFourier.motion_authorized || physicalMotion),
              (unsigned int)g_practicalAdaptiveFourier.pll_valid,
              (unsigned int)g_practicalAdaptiveFourier.protection_stop,
              (unsigned int)g_practicalAdaptiveFourier.lut_ready,
@@ -5678,6 +6937,14 @@ static void PrintPracticalAdaptiveFourierStatus(void)
              (unsigned long)g_practicalAdaptiveFourier.sensor_rejections,
              (unsigned long)g_practicalAdaptiveFourier.controller_errors);
     UartPrint(msg);
+    if (g_afPhysicalRequested != 0U || g_afPhysicalOutput != 0U)
+        UartPrint(PhysicalCommissioningReady() == 0U ?
+                  "af_physical mode=physical authorized=0 commissioning_locked=1\r\n" :
+                  g_afPhysicalAuthorized != 0U ?
+                  "af_physical mode=physical authorized=1 braking=0\r\n" :
+                  g_afPhysicalBraking != 0U ?
+                  "af_physical mode=physical authorized=0 braking=1\r\n" :
+                  "af_physical mode=physical authorized=0 braking=0\r\n");
 }
 
 static void PrintPracticalAdaptiveFourierConfig(void)
@@ -5700,59 +6967,102 @@ static void PrintPracticalAdaptiveFourierConfig(void)
     UartPrint(msg);
 }
 
+static void CapturePracticalAfDiagnostics(PracticalAfDiagnosticSnapshot *snapshot)
+{
+    snapshot->controller = g_practicalAdaptiveFourier;
+    snapshot->controllerCycles = g_afControllerCycles;
+    snapshot->updateCycles = g_afUpdateCycles;
+    snapshot->clockHz = g_afClockHz;
+    snapshot->timerHz = g_afTimerHz;
+    snapshot->controllerMaxCycles = g_afControllerMaxCycles;
+    snapshot->updateMaxCycles = g_afUpdateMaxCycles;
+    snapshot->timedSamples = g_afTimedSamples;
+    snapshot->maxJitterUs = g_afMaxJitterUs;
+    snapshot->minIntervalUs = g_afMinIntervalUs;
+    snapshot->maxIntervalUs = g_afMaxIntervalUs;
+    snapshot->maxStartLatenessUs = g_afMaxStartLatenessUs;
+    snapshot->deadlineExceedances = g_afDeadlineExceedances;
+    snapshot->telemetryDrops = g_afTelemetryDrops;
+    snapshot->uartErrors = g_uartErrors;
+    snapshot->rxOverflows = g_uartRxOverflowCount;
+    snapshot->positionSteps = g_positionSteps;
+    snapshot->stepsPerMm = g_stepsPerMm;
+    snapshot->timingReady = g_afTimingReady;
+    snapshot->zeroValid = g_angleZeroValid;
+}
+
 static void PrintPracticalAdaptiveFourierDiagnostics(void)
 {
+    const PracticalAfDiagnosticSnapshot *snapshot = &g_afDiagnosticSnapshot;
+    const practical_af_state_t *controller = &snapshot->controller;
     char msg[320];
+    if (PracticalAfIsActive() != 0U)
+    {
+        if (g_afDiagnosticPending != 0U)
+        {
+            UartPrint("af diag rejected: snapshot already pending\r\n");
+            return;
+        }
+        CapturePracticalAfDiagnostics(&g_afDiagnosticSnapshot);
+        g_afDiagnosticPending = 1U;
+        UartPrint("af diag captured; report deferred until shadow stops\r\n");
+        return;
+    }
+    if (g_afDiagnosticPending == 0U)
+        CapturePracticalAfDiagnostics(&g_afDiagnosticSnapshot);
+    else
+    {
+        g_afDiagnosticPending = 0U;
+        UartPrint("af diag deferred snapshot follows\r\n");
+    }
     snprintf(msg, sizeof(msg),
              "af_diag lifecycle=%s phase_rad=%.6f frequency_rad_s=%.6f "
              "amplitude_deg=%.6f target_deg=%.2f scale=%.6f rho=%.6f "
-             "raw_m=%.6f actual_position_mm=%.3f pll_valid=%u "
+             "raw_m=%.6f commanded_position_mm=%.3f pll_valid=%u "
              "zero_valid=%u missed=%lu sensor_rejections=%lu controller_errors=%lu\r\n",
-             PracticalAdaptiveFourierLifecycleName(g_practicalAdaptiveFourier.lifecycle),
-             (double)g_practicalAdaptiveFourier.phase_rad,
-             (double)g_practicalAdaptiveFourier.frequency_rad_s,
-             (double)(g_practicalAdaptiveFourier.amplitude_rad * 180.0 / PI_F),
-             g_practicalAdaptiveFourier.config.target_deg,
-             (double)g_practicalAdaptiveFourier.scaling,
-             (double)g_practicalAdaptiveFourier.rho,
-             (double)g_practicalAdaptiveFourier.raw_fourier_m,
-             (double)((float)g_positionSteps / g_stepsPerMm),
-             (unsigned int)g_practicalAdaptiveFourier.pll_valid,
-             (unsigned int)g_angleZeroValid,
-             (unsigned long)g_practicalAdaptiveFourier.missed_deadlines,
-             (unsigned long)g_practicalAdaptiveFourier.sensor_rejections,
-             (unsigned long)g_practicalAdaptiveFourier.controller_errors);
+             PracticalAdaptiveFourierLifecycleName(controller->lifecycle),
+             controller->phase_rad, controller->frequency_rad_s,
+             (double)(controller->amplitude_rad * 180.0 / PI_F),
+             controller->config.target_deg,
+             (double)controller->scaling, (double)controller->rho,
+             (double)controller->raw_fourier_m,
+             (double)((float)snapshot->positionSteps / snapshot->stepsPerMm),
+             (unsigned int)controller->pll_valid,
+             (unsigned int)snapshot->zeroValid,
+             (unsigned long)controller->missed_deadlines,
+             (unsigned long)controller->sensor_rejections,
+             (unsigned long)controller->controller_errors);
     UartPrint(msg);
     snprintf(msg, sizeof(msg),
-             "af_timing build=stage9.2a-shadow hclk_hz=%lu tim2_clk_hz=%lu timer_hz=1000000 "
+             "af_timing build=" FIRMWARE_ID " hclk_hz=%lu tim2_clk_hz=%lu timer_hz=1000000 "
              "clock_ok=%u controller_avg_us=%.1f controller_max_us=%.1f "
              "update_avg_us=%.1f update_max_us=%.1f jitter_max_us=%lu\r\n",
-             (unsigned long)g_afClockHz, (unsigned long)g_afTimerHz,
-             (unsigned int)g_afTimingReady,
-             g_afTimedSamples && g_afClockHz ? (double)g_afControllerCycles * 1000000.0 /
-                 ((double)g_afTimedSamples * g_afClockHz) : 0.0,
-             g_afClockHz ? (double)g_afControllerMaxCycles * 1000000.0 / g_afClockHz : 0.0,
-             g_afTimedSamples && g_afClockHz ? (double)g_afUpdateCycles * 1000000.0 /
-                 ((double)g_afTimedSamples * g_afClockHz) : 0.0,
-             g_afClockHz ? (double)g_afUpdateMaxCycles * 1000000.0 / g_afClockHz : 0.0,
-             (unsigned long)g_afMaxJitterUs);
+             (unsigned long)snapshot->clockHz, (unsigned long)snapshot->timerHz,
+             (unsigned int)snapshot->timingReady,
+             snapshot->timedSamples && snapshot->clockHz ? (double)snapshot->controllerCycles * 1000000.0 /
+                 ((double)snapshot->timedSamples * snapshot->clockHz) : 0.0,
+             snapshot->clockHz ? (double)snapshot->controllerMaxCycles * 1000000.0 / snapshot->clockHz : 0.0,
+             snapshot->timedSamples && snapshot->clockHz ? (double)snapshot->updateCycles * 1000000.0 /
+                 ((double)snapshot->timedSamples * snapshot->clockHz) : 0.0,
+             snapshot->clockHz ? (double)snapshot->updateMaxCycles * 1000000.0 / snapshot->clockHz : 0.0,
+             (unsigned long)snapshot->maxJitterUs);
     UartPrint(msg);
     snprintf(msg, sizeof(msg),
              "af_intervals min_us=%lu max_us=%lu start_lateness_max_us=%lu rx_overflows=%lu\r\n",
-             (unsigned long)g_afMinIntervalUs, (unsigned long)g_afMaxIntervalUs,
-             (unsigned long)g_afMaxStartLatenessUs, (unsigned long)g_uartRxOverflowCount);
+             (unsigned long)snapshot->minIntervalUs, (unsigned long)snapshot->maxIntervalUs,
+             (unsigned long)snapshot->maxStartLatenessUs, (unsigned long)snapshot->rxOverflows);
     UartPrint(msg);
     snprintf(msg, sizeof(msg),
              "af_counts samples=%lu pll_valid=%lu missed_slots=%lu deadline_exceeded=%lu "
              "sensor_rejected=%lu timing_rejected=%lu uart_errors=%lu telemetry_dropped=%lu fault=%u\r\n",
-             (unsigned long)g_afTimedSamples,
-             (unsigned long)g_practicalAdaptiveFourier.valid_pll_samples,
-             (unsigned long)g_practicalAdaptiveFourier.missed_deadlines,
-             (unsigned long)g_afDeadlineExceedances,
-             (unsigned long)g_practicalAdaptiveFourier.sensor_rejections,
-             (unsigned long)g_practicalAdaptiveFourier.timing_rejections,
-             (unsigned long)g_uartErrors, (unsigned long)g_afTelemetryDrops,
-             (unsigned int)g_practicalAdaptiveFourier.fault_status);
+             (unsigned long)snapshot->timedSamples,
+             (unsigned long)controller->valid_pll_samples,
+             (unsigned long)controller->missed_deadlines,
+             (unsigned long)snapshot->deadlineExceedances,
+             (unsigned long)controller->sensor_rejections,
+             (unsigned long)controller->timing_rejections,
+             (unsigned long)snapshot->uartErrors, (unsigned long)snapshot->telemetryDrops,
+             (unsigned int)controller->fault_status);
     UartPrint(msg);
 }
 
@@ -5787,6 +7097,14 @@ static uint8_t ProcessPracticalAdaptiveFourierCommand(char *line)
             UartPrint("af rejected: unexpected arguments\r\n");
             return 1U;
         }
+        if (PracticalAfIsActive() != 0U &&
+            strcmp(subcommand, "status") != 0 && strcmp(subcommand, "diag") != 0 &&
+            strcmp(subcommand, "config") != 0 && strcmp(subcommand, "stop") != 0 &&
+            strcmp(subcommand, "arm") != 0 && strcmp(subcommand, "trace") != 0)
+        {
+            UartPrint("af rejected: stop shadow before changing configuration\r\n");
+            return 1U;
+        }
         if (strcmp(subcommand, "status") == 0)
         {
             PrintPracticalAdaptiveFourierStatus();
@@ -5794,7 +7112,13 @@ static uint8_t ProcessPracticalAdaptiveFourierCommand(char *line)
         }
         if (strcmp(subcommand, "config") == 0)
         {
-            PrintPracticalAdaptiveFourierConfig();
+            if (PracticalAfIsActive() != 0U)
+            {
+                g_afConfigPending = 1U;
+                UartPrint("af config report deferred until shadow stops\r\n");
+            }
+            else
+                PrintPracticalAdaptiveFourierConfig();
             return 1U;
         }
         if (strcmp(subcommand, "diag") == 0)
@@ -5914,16 +7238,17 @@ static uint8_t ProcessPracticalAdaptiveFourierCommand(char *line)
         }
         if (strcmp(subcommand, "motion") == 0)
         {
-            UartPrint("af motion rejected: physical motion authorization is not implemented in this shadow integration\r\n");
+            UartPrint("af motion rejected: use af mode physical; commissioning remains locked\r\n");
             return 1U;
         }
         if (strcmp(subcommand, "start") == 0)
         {
             int rc;
             if (!g_afTimingReady || !g_angleZeroValid || PivotMotionIsActive() != 0U ||
-                g_closedLoopFault != 0U)
+                g_closedLoopFault != 0U || g_liveTelemetry != 0U || g_recording != 0U ||
+                g_afDiagnosticPending != 0U || g_afConfigPending != 0U)
             {
-                UartPrint("af start rejected: timing, zero, motion or fault interlock\r\n");
+                UartPrint("af start rejected: timing, zero, motion, fault, telemetry or pending report\r\n");
                 return 1U;
             }
             rc = practical_af_start(&g_practicalAdaptiveFourier, HAL_GetTick());
@@ -6194,6 +7519,19 @@ static uint8_t ProcessControllerRequest(char *line)
     return 1U;
 }
 
+static uint8_t PracticalAfCommandAllowed(const char *line, size_t length)
+{
+    if (PracticalAfIsActive() == 0U)
+        return 1U;
+    if (length >= 2U && (line[0] == 'a' || line[0] == 'A') &&
+        (line[1] == 'f' || line[1] == 'F') &&
+        (line[2] == '\0' || line[2] == ' ' || line[2] == '\t'))
+        return 1U;
+    return length == 4U && (line[0] | 0x20) == 's' &&
+           (line[1] | 0x20) == 't' && (line[2] | 0x20) == 'o' &&
+           (line[3] | 0x20) == 'p';
+}
+
 static void ProcessLine(char *line)
 {
     uint32_t value;
@@ -6218,6 +7556,194 @@ static void ProcessLine(char *line)
 
     if (length == 0U)
     {
+        return;
+    }
+
+    if (g_virtualDiagnosticSession != 0U)
+    {
+        if (strcmp(line, "af vstop") == 0 || strcmp(line, "stop") == 0 ||
+            (g_virtualDiagnosticLive != 0U && strcmp(line, "af stop") == 0))
+        {
+            if (g_virtualDiagnosticLive != 0U)
+            {
+                if (g_virtualDiagnosticRunning != 0U)
+                    VirtualLiveRequestBrake(
+                        g_practicalAdaptiveFourier.lifecycle == PRACTICAL_AF_FAULTED ||
+                        g_practicalAdaptiveFourier.lifecycle == PRACTICAL_AF_INHIBITED ? 2U : 1U);
+                practical_af_stop(&g_practicalAdaptiveFourier);
+                if (g_virtualLiveStarted == 0U)
+                {
+                    g_virtualDiagnosticEnd = 2U;
+                    VirtualStepDiagnosticStop();
+                }
+            }
+            else if (g_virtualDiagnosticRunning != 0U)
+                g_virtualDiagnosticStopRequested = 1U;
+            UartPrint("virtual test stop requested; session remains locked\r\n");
+        }
+        else if (strcmp(line, "af vreport") == 0)
+        {
+            if (PracticalAfIsActive() != 0U)
+                UartPrint("virtual report deferred until shadow stops\r\n");
+            else
+                VirtualStepDiagnosticReport();
+        }
+        else if (strcmp(line, "af vedges") == 0)
+        {
+            if (PracticalAfIsActive() != 0U)
+                UartPrint("virtual edges deferred until shadow stops\r\n");
+            else
+                VirtualStepDiagnosticEdges();
+        }
+        else if (strcmp(line, "af vfault") == 0)
+            VirtualStepDiagnosticFault();
+        else if (strcmp(line, "zero") == 0)
+            UartPrint("zero rejected: stop shadow, exit virtual session, then send an empty line\r\n");
+        else if (strcmp(line, "af vexit") == 0 && g_virtualDiagnosticRunning == 0U &&
+                 PracticalAfIsActive() == 0U)
+        {
+            uint32_t primask = __get_PRIMASK();
+            VirtualStepDiagnosticStop();
+            __disable_irq();
+            g_uartRxTail = g_uartRxHead;
+            g_uartDiscardLine = 1U;
+            g_virtualDiagnosticSession = 0U;
+            g_afPhysicalOutput = 0U;
+            if (primask == 0U)
+                __enable_irq();
+            UartPrint("virtual test exited; send an empty line before other commands\r\n");
+        }
+        else if (g_virtualDiagnosticLive != 0U &&
+                 (strcmp(line, "af start") == 0 || strcmp(line, "af arm") == 0))
+        {
+            if (g_afPhysicalOutput != 0U && strcmp(line, "af arm") == 0 &&
+                (PhysicalCommissioningReady() == 0U || g_afPhysicalAuthorized == 0U ||
+                 g_pendulumAngleSafetyAvailable == 0U || g_angleZeroValid == 0U ||
+                 UpperLimitPressed() != 0U || LowerLimitPressed() != 0U))
+            {
+                PhysicalEmergencyStop(16U);
+                practical_af_fault(&g_practicalAdaptiveFourier, ADAPTIVE_PLL_INPUT_REJECTED);
+                UartPrint("af arm rejected: physical authorization or safety interlock\r\n");
+            }
+            else if (g_virtualLiveStarted == 0U && g_virtualDiagnosticEnd == 0U)
+                ProcessPracticalAdaptiveFourierCommand(line);
+            else
+                UartPrint("virtual session ended or armed; exit before restart\r\n");
+        }
+        else if (g_virtualDiagnosticLive != 0U &&
+                 (strcmp(line, "af status") == 0 || strcmp(line, "af diag") == 0 ||
+                  strcmp(line, "af config") == 0 || strncmp(line, "af trace ", 9U) == 0))
+            ProcessPracticalAdaptiveFourierCommand(line);
+        else
+            UartPrint("command rejected: virtual test session locked\r\n");
+        return;
+    }
+    if (strcmp(line, "af mode physical") == 0 || strcmp(line, "af mode shadow") == 0)
+    {
+        if (PracticalAfIsActive() != 0U || PivotMotionIsActive() != 0U ||
+            ClosedLoopActuatorIsActive() != 0U)
+            UartPrint("af mode rejected: controller or motion active\r\n");
+        else
+        {
+            g_afPhysicalRequested = strcmp(line, "af mode physical") == 0 ? 1U : 0U;
+            g_afPhysicalAuthorized = 0U;
+            UartPrint(g_afPhysicalRequested != 0U ?
+                      "af mode physical selected: unauthorized; commissioning locked\r\n" :
+                      "af mode shadow selected: physical authorization cleared\r\n");
+        }
+        return;
+    }
+    if (strcmp(line, "af authorize") == 0)
+    {
+        if (g_afPhysicalRequested == 0U || PhysicalCommissioningReady() == 0U)
+            UartPrint("af authorize rejected: physical mode or commissioning approval unavailable\r\n");
+        else if (PracticalAfIsActive() != 0U || PivotMotionIsActive() != 0U ||
+                 ClosedLoopActuatorIsActive() != 0U || g_homed == 0U ||
+                 g_closedLoopFault != 0U || PendulumAngleSafetyReadyForMotion() == 0U ||
+                 UpperLimitPressed() != 0U || LowerLimitPressed() != 0U)
+            UartPrint("af authorize rejected: motion, home, sensor or switch interlock\r\n");
+        else
+        {
+            g_afPhysicalAuthorized = 1U;
+            UartPrint("af authorized: explicit start and arm still required\r\n");
+        }
+        return;
+    }
+    if (strcmp(line, "af start") == 0 && g_afPhysicalRequested != 0U)
+    {
+        if (g_afPhysicalAuthorized == 0U || PhysicalCommissioningReady() == 0U)
+            UartPrint("af start rejected: physical commissioning authorization unavailable\r\n");
+        else
+        {
+            VirtualStepDiagnosticStart(3U);
+            if (g_virtualDiagnosticSession != 0U && g_afPhysicalOutput != 0U)
+            {
+                ProcessPracticalAdaptiveFourierCommand(line);
+                if (PracticalAfIsActive() == 0U)
+                {
+                    VirtualStepDiagnosticStop();
+                    g_virtualDiagnosticSession = 0U;
+                    g_afPhysicalOutput = 0U;
+                }
+            }
+            else
+            {
+                g_afPhysicalAuthorized = 0U;
+                g_afPhysicalRequested = 0U;
+            }
+        }
+        return;
+    }
+    if (g_afPhysicalAuthorized != 0U &&
+        strcmp(line, "af status") != 0 && strcmp(line, "af diag") != 0 &&
+        strcmp(line, "af config") != 0)
+    {
+        g_afPhysicalAuthorized = 0U;
+        g_afPhysicalRequested = 0U;
+        UartPrint("af physical authorization cleared; explicit selection required\r\n");
+    }
+    if (strcmp(line, "af vtest") == 0)
+    {
+        VirtualStepDiagnosticStart(0U);
+        return;
+    }
+    if (strcmp(line, "af vlive") == 0)
+    {
+        VirtualStepDiagnosticStart(1U);
+        return;
+    }
+    if (strcmp(line, "af pcheck") == 0)
+    {
+        VirtualStepDiagnosticStart(2U);
+        return;
+    }
+    if (strncmp(line, "af vtime ", 9U) == 0)
+    {
+        unsigned long high, low, setup, hold;
+        int consumed = 0;
+        if (PracticalAfIsActive() == 0U &&
+            sscanf(line, "af vtime %lu %lu %lu %lu %n",
+                   &high, &low, &setup, &hold, &consumed) == 4 &&
+            consumed > 0 && line[consumed] == '\0' &&
+            high > 0U && high <= 1000U && low > 0U && low <= 1000U &&
+            setup > 0U && setup <= 1000U && hold > 0U && hold <= 1000U)
+        {
+            g_virtualDiagnosticConfig.high_us = (uint32_t)high;
+            g_virtualDiagnosticConfig.low_us = (uint32_t)low;
+            g_virtualDiagnosticConfig.dir_setup_us = (uint32_t)setup;
+            g_virtualDiagnosticConfig.dir_hold_us = (uint32_t)hold;
+            g_virtualDiagnosticConfig.min_step_period_us =
+                high + low > 200U ? (uint32_t)(high + low) : 200U;
+            UartPrint("virtual timing configured; values are not driver-approved\r\n");
+        }
+        else
+            UartPrint("usage: af vtime <high_us> <low_us> <setup_us> <hold_us> (1..1000)\r\n");
+        return;
+    }
+
+    if (PracticalAfCommandAllowed(line, length) == 0U)
+    {
+        UartPrint("command rejected: shadow active; use af commands or stop\r\n");
         return;
     }
 
@@ -7213,9 +8739,18 @@ static void ProcessLine(char *line)
     UartPrint("]\r\n");
 }
 
+static uint8_t UartConsoleMotionIdle(void)
+{
+    return ClosedLoopActuatorIsActive() == 0U ||
+           (g_virtualDiagnosticSession != 0U && g_virtualDiagnosticLive != 0U &&
+            (g_tim6TrajectoryOwner == TIM6_TRAJECTORY_OWNER_VIRTUAL_DIAGNOSTIC ||
+             g_tim6TrajectoryOwner == TIM6_TRAJECTORY_OWNER_AF_PHYSICAL));
+}
+
 static void PollUart(void)
 {
     uint8_t ch;
+    uint32_t remaining = PracticalAfIsActive() != 0U ? 1U : UINT32_MAX;
 
     if (g_uartRxOverflow != 0U)
     {
@@ -7229,13 +8764,23 @@ static void PollUart(void)
         g_rxIdx = 0U;
         g_rxLineTooLong = 0U;
         g_uartDiscardLine = 1U;
-        snprintf(msg, sizeof(msg), "uart rx discontinuity; discarding line (overflows=%lu)\r\n",
-                 (unsigned long)g_uartRxOverflowCount);
-        UartPrint(msg);
+        if (PracticalAfIsActive() != 0U)
+            UartPrint("uart rx discontinuity; discarding line\r\n");
+        else
+        {
+            snprintf(msg, sizeof(msg), "uart rx discontinuity; discarding line (overflows=%lu)\r\n",
+                     (unsigned long)g_uartRxOverflowCount);
+            UartPrint(msg);
+        }
     }
 
-    while (g_uartRxTail != g_uartRxHead)
+    while (g_uartRxTail != g_uartRxHead && remaining != 0U)
     {
+        if (PracticalAfIsActive() != 0U && remaining > 1U)
+            remaining = 1U;
+        if (PracticalAfForegroundAllowed() == 0U)
+            break;
+        remaining--;
         ch = g_uartRxRing[g_uartRxTail];
         g_uartRxTail = (uint16_t)((g_uartRxTail + 1U) % UART_RX_RING_SIZE);
 
@@ -7274,7 +8819,7 @@ static void PollUart(void)
                 continue;
             }
 
-            if (g_parametricTestRunning == 0U && ClosedLoopActuatorIsActive() == 0U)
+            if (g_parametricTestRunning == 0U && UartConsoleMotionIdle() != 0U)
             {
                 UartPrint("\r\n");
             }
@@ -7291,7 +8836,7 @@ static void PollUart(void)
                 g_suppressPromptOnce = 0U;
             }
             else if (g_recording == 0U && g_parametricTestRunning == 0U &&
-                     ClosedLoopActuatorIsActive() == 0U)
+                     UartConsoleMotionIdle() != 0U)
             {
                 UartPrint("> ");
             }
@@ -7313,7 +8858,7 @@ static void PollUart(void)
         g_lastRxWasCr = 0U;
         g_rxBuf[g_rxIdx++] = (char)ch;
         if (g_recording == 0U && g_parametricTestRunning == 0U &&
-            ClosedLoopActuatorIsActive() == 0U)
+            UartConsoleMotionIdle() != 0U)
         {
             char echo[2] = {(char)ch, '\0'};
             UartPrint(echo);

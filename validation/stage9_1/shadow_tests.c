@@ -4,6 +4,7 @@
 #include <assert.h>
 #include <math.h>
 #include <stdint.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,26 +12,61 @@
 static practical_af_state_t g_practicalAdaptiveFourier;
 static diag_scheduler_t g_afScheduler;
 static uint8_t g_afTimingReady = 1U, g_angleZeroValid = 1U, g_closedLoopFault, g_afTrace;
+static uint8_t g_afDiagnosticPending, g_afConfigPending, g_liveTelemetry, g_recording;
+static uint8_t g_afPhysicalOutput, g_afPhysicalAuthorized, g_afPhysicalRequested;
+static uint8_t g_afPhysicalBraking;
+static uint8_t g_virtualLiveBrakeReason;
+static uint8_t PhysicalCommissioningReady(void) { return 0U; }
 static uint16_t g_angleZeroRaw, g_afZeroRaw;
 static uint32_t g_afAttempts, g_afMaxJitterUs, g_afDeadlineExceedances;
 static uint32_t g_afMinIntervalUs, g_afMaxIntervalUs, g_afMaxStartLatenessUs;
 static uint32_t g_afTelemetryDrops, g_afTimedSamples;
 static uint32_t g_afControllerMaxCycles, g_afUpdateMaxCycles;
+static uint32_t g_afClockHz = 160000000U, g_afTimerHz = 160000000U;
+static uint32_t g_uartErrors, g_uartRxOverflowCount;
+static int32_t g_positionSteps;
+static float g_stepsPerMm = 40.0f;
 static uint64_t g_afControllerCycles, g_afUpdateCycles, g_afPreviousSampleUs;
-static uint32_t clock_ms;
-static char response[512];
-static void UartPrint(const char *text) { snprintf(response, sizeof(response), "%s", text); }
+static uint32_t clock_ms, clock_fraction_us;
+static char response[512], output[2048];
+static unsigned format_calls;
+#define PI_F 3.14159265358979323846f
+#define AF_COMMAND_SLACK_US 250U
+static void UartPrint(const char *text)
+{
+    snprintf(response, sizeof(response), "%s", text);
+    if (strlen(output) + strlen(text) < sizeof(output))
+        strcat(output, text);
+}
 static uint32_t HAL_GetTick(void) { return clock_ms; }
-static uint64_t PracticalAfNowUs(void) { return (uint64_t)clock_ms * 1000U; }
+static uint64_t PracticalAfNowUs(void) { return (uint64_t)clock_ms * 1000U + clock_fraction_us; }
 static uint8_t PivotMotionIsActive(void) { return 0U; }
 static uint8_t PracticalAfIsActive(void)
 {
     return g_practicalAdaptiveFourier.lifecycle >= PRACTICAL_AF_WAITING_FOR_MOTION &&
            g_practicalAdaptiveFourier.lifecycle <= PRACTICAL_AF_ARMED_SHADOW;
 }
-static void PrintPracticalAdaptiveFourierStatus(void) {}
 static void PrintPracticalAdaptiveFourierConfig(void) {}
-static void PrintPracticalAdaptiveFourierDiagnostics(void) {}
+static const char *PracticalAdaptiveFourierLifecycleName(practical_af_lifecycle_t state)
+{
+    return state == PRACTICAL_AF_ARMED_SHADOW ? "armed_shadow" : "other";
+}
+static int count_format(char *buffer, size_t size, const char *format, ...)
+{
+    int result;
+    va_list args;
+    ++format_calls;
+    va_start(args, format);
+    result = vsnprintf(buffer, size, format, args);
+    va_end(args);
+    return result;
+}
+
+#define snprintf count_format
+#include "af_status.inc"
+#include "af_report.inc"
+#undef snprintf
+#include "af_foreground.inc"
 
 #include "af_parser.inc"
 
@@ -74,10 +110,45 @@ static void test_parser(void)
     g_angleZeroValid = 0U;
     command("af start", "rejected");
     g_angleZeroValid = 1U;
+    g_liveTelemetry = 1U;
+    command("af start", "rejected");
+    g_liveTelemetry = 0U;
+    g_recording = 1U;
+    command("af start", "rejected");
+    g_recording = 0U;
     command("af start", "accepted");
+    output[0] = '\0';
+    format_calls = 0U;
+    command("af status", "protection=0");
+    assert(strstr(output, "motion_authorized=0") && format_calls == 0U);
+    g_afPhysicalRequested = 1U;
+    command("af status", "authorized=0 commissioning_locked=1");
+    g_afPhysicalRequested = 0U;
+    command("af diag", "captured");
+    assert(g_afDiagnosticPending && format_calls == 0U);
+    command("af diag", "already pending");
+    command("af config", "deferred");
+    assert(g_afConfigPending);
     command("af rearm", "rejected");
     command("af start", "rejected");
     command("af shadow 0", "rejected");
+    command("af stop", "normal");
+    output[0] = '\0';
+    PrintPracticalAdaptiveFourierDiagnostics();
+    assert(!g_afDiagnosticPending);
+    assert(strstr(output, "build=" FIRMWARE_ID));
+    assert(strstr(output, "commanded_position_mm="));
+    assert(!strstr(output, "actual_position_mm="));
+    g_afConfigPending = 0U;
+    command("af start", "accepted");
+    g_practicalAdaptiveFourier.lifecycle = PRACTICAL_AF_READY;
+    g_practicalAdaptiveFourier.pll_valid = true;
+    g_practicalAdaptiveFourier.measurement_valid = true;
+    g_afAttempts = 1U;
+    g_afPreviousSampleUs = PracticalAfNowUs();
+    command("af arm", "accepted");
+    assert(g_practicalAdaptiveFourier.lifecycle == PRACTICAL_AF_ARMED_SHADOW &&
+           !g_practicalAdaptiveFourier.motion_authorized);
     command("af stop", "normal");
 }
 
@@ -212,11 +283,46 @@ static void test_scheduler_and_timebase(void)
     assert(diag_timebase_update(&timebase, 2U) == (uint64_t)UINT32_MAX + 3U);
 }
 
+static void test_deferred_report_and_foreground(void)
+{
+    assert(practical_af_init(&g_practicalAdaptiveFourier) == 0);
+    assert(practical_af_start(&g_practicalAdaptiveFourier, 0) == 0);
+    g_practicalAdaptiveFourier.lifecycle = PRACTICAL_AF_ARMED_SHADOW;
+    g_practicalAdaptiveFourier.raw_fourier_m = 0.002f;
+    g_afTimedSamples = 10U;
+    g_afScheduler.period_us = 5000U;
+    g_afScheduler.next_slot_us = 10000U;
+    clock_ms = 9U;
+    clock_fraction_us = 750U;
+    assert(PracticalAfForegroundAllowed() == 1U);
+    clock_fraction_us = 751U;
+    assert(PracticalAfForegroundAllowed() == 0U);
+    clock_ms = 10U;
+    clock_fraction_us = 0U;
+    assert(PracticalAfForegroundAllowed() == 0U);
+    output[0] = '\0';
+    format_calls = 0U;
+    command("af status", "motion_authorized=0");
+    assert(format_calls == 0U);
+    command("af diag", "captured");
+    assert(g_afDiagnosticPending && format_calls == 0U);
+    g_afTimedSamples = 20U;
+    command("af diag", "already pending");
+    assert(strstr(response, "already pending") != NULL && format_calls == 0U);
+    command("af stop", "normal");
+    assert(PracticalAfForegroundAllowed() == 1U);
+    PrintPracticalAdaptiveFourierDiagnostics();
+    assert(!g_afDiagnosticPending && format_calls == 4U);
+    assert(strstr(output, "af_diag lifecycle=armed_shadow") != NULL);
+    assert(strstr(output, "af_counts samples=10 ") != NULL);
+}
+
 int main(void)
 {
     test_parser();
     test_lifecycle_and_timing();
     test_low_amplitude_latch();
     test_scheduler_and_timebase();
+    test_deferred_report_and_foreground();
     return 0;
 }

@@ -17,7 +17,7 @@ def test_actual_rx_format_and_speed_ramp(tmp_path):
         ("static uint8_t ClockInit160(", "\nstatic void UpdateSpeedRamp("),
         ("static void UpdateSpeedRamp(", "\nint main(void)"),
         ("static void FormatUint64Decimal(", "\nstatic void UpdatePracticalAdaptiveFourier("),
-        ("static void PollUart(void)\n{", "\nstatic void GPIO_Init(void)\n{"),
+        ("static uint8_t UartConsoleMotionIdle(void)\n{", "\nstatic void GPIO_Init(void)\n{"),
         ("static uint8_t ProcessControllerRequest(char *line)\n{", "\nstatic void ProcessLine(char *line)\n{"),
     )
     extracted = "\n".join(source[source.index(start):source.index(end, source.index(start))]

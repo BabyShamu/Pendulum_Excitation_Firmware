@@ -46,7 +46,7 @@ typedef struct
     amplitude_regulator_state_t regulator;
     low_amplitude_state_t protection;
     practical_af_config_t config;
-    practical_af_lifecycle_t lifecycle;
+    volatile practical_af_lifecycle_t lifecycle;
     bool lut_ready;
     bool motion_authorized;
     bool protection_stop;
@@ -61,7 +61,7 @@ typedef struct
     uint32_t controller_errors;
     uint32_t timing_rejections;
     uint32_t valid_pll_samples;
-    adaptive_pll_input_status_t fault_status;
+    volatile adaptive_pll_input_status_t fault_status;
     double phase_rad;
     double frequency_rad_s;
     double amplitude_rad;

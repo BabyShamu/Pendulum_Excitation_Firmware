@@ -41,7 +41,8 @@ def build(directory):
     env["PATH"] = str(COMPILER.parent) + os.pathsep + env.get("PATH", "")
     subprocess.run([str(COMPILER), "-std=c11", "-O2", "-fno-fast-math",
                     "-ffp-contract=off", "-Wall", "-Wextra", "-Werror", "-pedantic",
-                    "-shared", str(HERE / "v4_trajectory.c"), "-o", str(path), "-lm"],
+                    "-shared", str(HERE.parent.parent / "lib" / "af_virtual_steps" /
+                                   "src" / "v4_trajectory.c"), "-o", str(path), "-lm"],
                    check=True, env=env)
     lib = ctypes.CDLL(str(path))
     lib.v4_init.argtypes = [ctypes.POINTER(State), ctypes.POINTER(Limits), ctypes.c_double]

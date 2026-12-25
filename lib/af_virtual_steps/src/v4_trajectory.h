@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-/* Experimental, disconnected command model. This is not a motor safety system. */
+/* Diagnostic trajectory model. This is not a motor safety system. */
 typedef struct {
     double min_position_mm;
     double max_position_mm;

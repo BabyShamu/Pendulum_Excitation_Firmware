@@ -1,15 +1,59 @@
 # Adaptive Fourier production shadow
 
-The `nucleo_g474re` build reports `stage9.2a-shadow`. It does not send Fourier
-requests to the stepper. It is not an actuator interlock: independently isolate
+The `nucleo_g474re` build reports `stage10.2-physical-locked`. It contains a
+physical STEP/DIR backend, but its commissioning gate is locked and cannot be
+released by a terminal command. It is not an actuator interlock: independently isolate
 the stepper, latch, magnet and any other applicable actuators before upload,
-reset, serial connection and testing. The normal firmware commands the latch
-open at startup. Serial `stop` is not an independently verified emergency stop.
+reset, serial connection and testing. Secure the vertical load against descent
+before isolating motor power; power removal may release its holding torque.
+The normal firmware commands the latch open at startup. Serial `stop` is not an
+independently verified emergency stop.
+
+## Motor power interruption and restart
+
+The operator reports that the physical E-stop independently removes stepper
+motor power while the STM32 and PuTTY remain powered; motor power is restored
+only after a manual reset. Roman has reviewed the workbench and approved
+continuation of experimental work. The operator also reports a mechanical bolt
+that limits carriage fall. The bolt's holding capability and suitability for
+the load and stopping conditions still require confirmation before physical
+commissioning.
+
+No motor-power or E-stop feedback input has been identified in this firmware.
+Consequently, a motor-power interruption does not itself cancel a firmware
+trajectory or invalidate `g_homed`: emitted STEP pulses can advance the
+commanded count even when the motor is unpowered. Restoring motor power while
+the controller is still issuing pulses could produce unexpected motion.
+The displayed commanded position and home state must therefore not be treated
+as trustworthy after any motor-power interruption. The physical Adaptive
+Fourier backend remains locked. Legacy motion paths are not covered by that
+lock, and the general `stop` command may request a return-to-zero trajectory;
+neither the lock nor that command substitutes for the independent E-stop.
+
+Before physical Adaptive Fourier commissioning, establish a reviewed way for
+the powered MCU to detect and latch loss of motor supply or drive readiness,
+including loss during idle and homing. One candidate is an electrically
+appropriate, fail-closed, latched power-good signal; its circuit, source,
+voltage, polarity and GPIO are not yet specified. It must detect relevant
+interruptions until the firmware has recorded them, and cannot replace the
+independent E-stop. Verify whether the existing manual-reset circuit also
+prevents drive motion on restoration while STEP commands remain active; if it
+does not, a separately reviewed hardware restart inhibit is required.
+
+The resulting production integration must cancel active and pending
+trajectories, inhibit further STEP output, latch the fault, clear physical
+authorization and invalidate homing on lost or unknown feedback. It must cover
+blocking homing as well as interrupt-driven motion. Restoration must not
+resume motion or validate the old commanded position: after the hardware and
+load are confirmed safe, require deliberate fault acknowledgement, a successful
+new home, and a fresh physical authorization and start. These are requirements,
+not behavior implemented by the current locked build.
 
 Use PuTTY at 115200 baud, 8-N-1, with no flow control. With the pendulum
 stationary, run `zero`. Configuration is changed while shadow is idle:
 
 ```
+live 0
 af lp5
 af target 40
 af stroke 7.5
@@ -43,10 +87,29 @@ lateness, missed slots, deadline exceedances, sensor and timing
 rejections, valid PLL samples and trace drops. The complete update includes
 sensor acquisition, controller execution and trace formatting/queueing; it does
 not include unrelated work between updates or UART transmission after enqueue.
+The `af_timing` build identifier matches the startup banner. The `af_diag`
+field `commanded_position_mm` replaces `actual_position_mm`; it is calculated
+from commanded steps and is not a measured physical position.
 Any rejected measurement, schedule discontinuity or deadline exceedance faults
 the shadow run; low-amplitude protection inhibits an armed run. A fault or
 inhibit remains latched after `af stop`: resolve the cause, then issue
 `af rearm` followed by an explicit `af start` and, after acquisition, `af arm`.
+
+During acquisition or an armed run, `af status` reports the lifecycle and
+safety flags without floating-point formatting. `af diag` captures one
+snapshot and acknowledges it immediately; the full report is formatted only
+after shadow stops, terminates or faults. A second request is rejected while a
+snapshot is pending. The deferred report describes the request-time state, not
+the later termination or fault. After it is printed, send `af diag` again for
+final counters and the post-fault code. `af config` is similarly deferred
+while active. `af stop` remains available throughout.
+
+The scheduler is serviced before serial commands, with a 250 us foreground
+admission margin and at most one received character processed per active-loop
+pass. This is a conservative software guard, not a measured worst-case
+execution-time guarantee. Active shadow rejects unrelated commands and
+configuration changes; `af start` rejects active legacy live/record telemetry
+or a pending report. Trace formatting and interrupts still consume time.
 
 The firmware configures nominal 160 MHz HSI-derived PLL, range-1 boost and four
 flash wait states, checks the clock and FPU configuration, and reinitializes
@@ -68,14 +131,335 @@ discarded through a line ending. If the line ending was also lost, send an
 empty line before reissuing the command. UART traffic, command parsing and
 interrupts still contend with sampling; check for faults after commands.
 
-Production execution times, 5 ms compliance, UART reliability, sensor
-behavior, DMA servicing latency and interrupt effects remain unverified until
-measured on an independently isolated target. Do not treat V4.1 diagnostic
-timing as a production measurement. The nominal timing calculations do not
-validate actual STEP/DIR pulses, acceleration, servo PWM, homing, timeouts or
-interlock response after the clock/compiler changes.
+The operator reported successful Stage 9.2B stationary and passive free-swing
+tests; the logs were not available locally for independent review. Those tests
+do not establish a timing budget with motor interrupts or validate STEP/DIR
+pulses, acceleration, servo PWM, homing, timeouts or interlock response.
 
 Physical commissioning remains blocked on a verified clock/timing budget,
 motion-path travel and acceleration protections, STEP/DIR timing, stale-input
 handling, independent actuator-inhibit and emergency-stop verification, and
 supervised hardware commissioning.
+
+## Physical motion readiness: NO-GO
+
+The Fourier output remains disconnected from TIM6. The controller exposes raw
+Fourier displacement separately from its always-zero authorized output; the
+existing reported position is an open-loop commanded step count, not measured
+position. There is no constrained Fourier trajectory request or implemented
+motion authorization in this build. `af motion` remains rejected.
+
+The existing TIM6 trajectory checks travel limits in some callers and checks
+directional switches, but target reversal resets speed to the configured start
+rate and target arrival sets speed to zero. It has not demonstrated bounded
+acceleration for changing targets or stopping within calibrated travel.
+The disconnected continuous trajectory model has a known ideal STEP reversal
+gap below 15 us; it is not a validated pulse generator. Neither it nor a
+stroke-only clamp establishes the required physical constraints. The earlier
+governor-bypass workload predicted 438 acceleration-exceeding windows in 3000.
+
+At 5000 steps/s, a two-interrupt-per-step trajectory entails about 50 TIM6
+interrupts per 5 ms, plus transitions and other interrupts. No integrated
+interrupt duration has been measured. The operator-reported 2737.6 us maximum
+shadow update leaves 2262.4 us of nominal 5 ms slack before accounting for
+those interrupts, command traffic and measurement uncertainty; it does not
+establish the +/-60 us sampling tolerance with motion interrupts.
+
+Before any physical authorization, a separately reviewed implementation must
+enforce calibrated travel, stroke, velocity, acceleration, pulse and DIR
+timing, controlled stopping and reversal, sensor/PLL/command freshness,
+deadlines, limit switches and latched faults. Verify the combined path first
+with disconnected replay, then isolated STEP/DIR monitoring, including
+interrupt timing. Independently verify calibration, travel switches, actuator
+inhibit and emergency stop. A future authorization should require an explicit
+two-step operator request and independent keyed hardware inhibit, with a
+freshly verified interlock state and explicit restart after every stop or
+fault. This is a proposal only; no command enables it here.
+
+## Stage 10 disconnected replay
+
+The Stage 10 additions described in this section are host-only validation,
+not a production trajectory integration. `af motion` remains rejected.
+Isolated AF trajectory verification on the STM32 and physical motion are both
+**NO-GO**. Stage 10.1 adds the diagnostic-only live virtual path described below.
+
+The host test replays the angles and actual timestamps from the measurement
+window in `adaptive_pll_D2PUEW3XZXYOE5B7_dynamic02.bin` through the production
+Practical AF controller, then into the existing disconnected V4 continuous
+trajectory model. It checks the raw BIN hash, measurement-window provenance,
+sequence and timestamp continuity, and agreement with the decoded CSV. The
+recorded diagnostic firmware identified itself as `D2PUEW3XZXYOE5B7`; this is
+an older passive recording, not either Stage 9.2B trial. The measurement-window
+report found no detected loss, while the whole capture has 13 unsynchronized
+bytes before that window. Firmware identifiers are self-reported, not
+cryptographic attestation. The model advances at an ideal 5 ms; it does not
+model target interrupt latency or physical motor behavior.
+
+For illustration only, the trajectory model uses a +/-7.5 mm envelope,
+125 mm/s maximum speed, 2000 mm/s^2 maximum acceleration, and 40 steps/mm.
+These are not approved physical limits. On 5,456 armed samples (27.28 s), the
+modeled position peaked at 7.348 mm, segment velocity at 122.263 mm/s and
+segment acceleration at 2000 mm/s^2. The 15 s modeled tracking error was
+1.752 mm RMS and 3.943 mm maximum; over the available 27.28 s it was 1.852 mm
+RMS and 4.046 mm maximum. The full-window unnormalized cross-correlation
+estimated a 25 ms lag at 5 ms resolution. These are commanded continuous-model
+results, not measured carriage tracking or proof of pumping effectiveness.
+There is not enough recorded armed input for independent 30 s or 60 s runs;
+none was synthesized or repeated to fill the gap.
+
+The pulse checker examines ideal step crossings with illustrative 5 us high,
+5 us low, 5 us direction hold after STEP falls, and 10 us direction setup. It
+found no violations in this particular recording (minimum ideal edge gap
+204.676 us), but rejects the existing synthetic reversal counterexample
+(6.325 us between opposite-direction edges). It does not schedule pulses or establish
+first-edge setup, interrupt latency, GPIO behavior, or driver-terminal timing.
+The PUFEIDE TB6600 module's actual timing and polarity requirements remain
+unverified; bare TB6600HG specifications are not module specifications.
+
+The separate host stop-policy model distinguishes normal braking, latched
+fault braking and a request for independent safety action. It rejects new
+commands after stopping and requests safety action if the modeled braking
+endpoint is outside its envelope or the caller reports untrustworthy braking.
+Limit, E-stop, watchdog and timing-source failures take priority in the model.
+This tests policy logic only: a software state is not an implemented
+independent safety chain, and the production firmware has not acquired these
+motion-braking or UART authorization protections.
+
+The carriage is vertical. Removing stepper power may remove holding torque and
+allow descent. Before designing or testing a physical motion path, obtain
+reviewed usable travel and margins, speed and acceleration limits, module
+interface timing and polarity, a suitable load-retention and stopping design,
+and an independently verified E-stop, watchdog and supervisory chain. A prior
+5,217-step homing span and 40 steps/mm are commanded-step observations, not
+proof of usable physical travel or holding safety.
+
+Run the disconnected checks with:
+
+```
+python -m pytest -q -s validation\stage8c\test_stage10_replay.py
+```
+
+For the unchanged non-actuating shadow firmware, select the existing
+`nucleo_g474re` PlatformIO environment and use VS Code's Build button. Upload
+only after independently isolating all applicable actuators; use the standard
+Upload button manually. To repeat a passive shadow test in PuTTY:
+
+```
+zero
+live 0
+af lp5
+af target 40
+af stroke 7.5
+af duration 15
+af shadow 1
+af trace 1
+af start
+```
+
+Wait for `af status` to show `lifecycle=ready` and `pll_valid=1`, then send
+`af arm`. Use `af stop` to stop early and `af diag` after termination. These
+are shadow-only commands, not isolated STEP/DIR measurement commands.
+
+## Stage 10.1 live and synthetic TIM6 diagnostics
+
+The same build supports `af vtest` (synthetic) and `af vlive` (live shadow).
+Live armed Fourier output is fed through the V4 continuous trajectory and a
+one-period-ahead plan to a GPIO-free virtual STEP/DIR scheduler. TIM6 is
+reserved by a separate diagnostic owner; no physical step or direction pins
+are driven by this path. This is not a physical trajectory implementation or
+an actuator interlock. Legacy commands remain available after the session.
+The virtual session rechecks timer ownership and timer activity with
+interrupts masked before reserving TIM6; this does not authorize or implement
+any physical Adaptive Fourier motion.
+Live initialization prints `virtual live initializing` followed by
+`virtual live prepared` on success. A stale TIM6 pending interrupt is cleared
+before reservation, and an interrupt received before the live timer starts is
+ignored. The console retains echo and a prompt during a live virtual session;
+this does not alter legacy-motion or synthetic-test console behavior.
+
+The design uses 40 steps/mm, a 5 ms plan, at most 127.324 mm/s, 2000 mm/s^2
+and the configured stroke (at most +/-7.5 mm). The provisional minimum virtual
+step period is 200 us. The live planner applies an additional 125 mm/s nominal
+ceiling, or a lower one for longer configured pulse periods. The virtual TIM6
+owner uses one-shot event timing for a pending STEP fall and the next eligible
+rising-edge time, with a maximum nominal 50 us polling interval; the synthetic
+test still uses 50 us. Actual interrupt latency can lower achievable throughput,
+and timing and processor load must be measured on target. The two-step tracking
+fault threshold is unchanged; the diagnostic faults rather than emits catch-up
+pulses. It also faults for a late tick, stale plan, invalid input or out-of-stroke
+trajectory. Operator stop and shadow faults request bounded
+virtual braking while the trajectory and timing remain trustworthy; a timing
+or trajectory failure stops the virtual edge stream. Nothing here guarantees
+physical braking, load retention, or safe operation of a real driver.
+
+The `af vtime` parameters are provisional simulation values, **not approved
+driver requirements**. STEP high, STEP low, DIR setup and DIR hold default to
+5/5/10/5 us. Up to 12 timestamped virtual decisions are retained. The live
+`af vreport` includes actual 5 ms sampled tracking errors, finite-difference
+peaks, planned velocity/acceleration peaks and residuals. `plan_a_mm_s2`
+describes the continuous plan; `step_a` is a finite difference of quantized
+5 ms samples and is not measured physical acceleration. Its phase and
+harmonic ratios are PLL-synchronous estimates, affected by nonstationarity
+and spectral leakage; a missing fundamental is reported as unavailable. The
+virtual position snapshot can be up to one timer interval old. `virtual_irq`
+measures the diagnostic ISR body, excluding interrupt dispatch/return and
+early-stop paths. The complete update time in `af diag` includes virtual
+interrupts that preempt it; do not add the two measurements.
+
+After a fault and virtual stop, `af vfault` reports the first captured source,
+virtual code, timestamp, tick interval, command age, plan index, desired and
+commanded steps, last virtual edges and continuous trajectory state. Timestamps
+are 32-bit TIM2 microseconds; plan index 4294967295 means no plan was selected.
+For `source=shadow`, `detail` contains the lifecycle in its upper 16 bits and
+the adaptive PLL input status in its lower 16 bits; for `source=uart`, detail
+bits 0, 1 and 2 indicate the overflow flag, a new RX overflow, and a UART error.
+For publish failures, detail is the attempted plan index. `virtual_test fault=4`
+is a virtual position error, caused either by a tracking error greater than two
+steps (`source=step_scheduler`) or an out-of-stroke braking reference
+(`source=brake_stroke`). In contrast, `af_counts fault=4` is the generic
+adaptive PLL input-rejected status and does not by itself identify the cause.
+The snapshot records the first observed cause, not necessarily every later fault.
+
+After securing the vertical load against descent and independently isolating
+all applicable actuators, review the procedure before an isolated target test.
+At 115200 baud, 8-N-1, no flow control, configure while stationary:
+
+```
+live 0
+zero
+af lp5
+af target 40
+af stroke 7.5
+af duration 15
+af shadow 1
+af trace 0
+af vtime 5 5 10 5
+af vtest
+```
+
+After one second send `af vreport`, then `af vexit` and an empty line. For the
+live idle-console check, enter `af vlive`, confirm both initialization messages
+and the prompt, then enter `af status`, `af vexit` and an empty line. Repeat
+the idle-console check before the passive free-swing diagnostic:
+
+```
+af vlive
+af start
+```
+
+Start the isolated pendulum swinging and use `af status` until it reports
+`lifecycle=ready` and `pll_valid=1`, then send `af arm`. The 15-second
+experiment begins at arm. Send `af stop` for an early stop. Once stopped and
+virtual braking has finished, send `af diag`, wait for its output, then send
+`af vreport`, `af vfault`, and `af vedges`, waiting for each report. Finally
+send `af vexit` and an empty
+line. Exiting discards buffered input; the empty line clears that discard
+state. Following a stop or fault, exit and explicitly start a new session.
+`virtual_test end=1` is synthetic completion, `end=2` normal stop and `end=3`
+fault. Edge codes are 1=positive DIR, 2=negative DIR, 3=STEP rise, 4=STEP fall.
+These are decisions, not physical transitions. No target timing has yet been
+measured for this combined build.
+
+## Inhibited calibrated-motion check
+
+`af pcheck` exercises the existing live virtual planner and TIM6 scheduler,
+starting at the legacy commanded position and applying the legacy motor
+direction sign. It does **not** authorize or exercise the physical backend.
+Its virtual edges do not drive those GPIO pins,
+and `simulated_motor_steps` is neither a physical command nor a measured
+carriage position. Legacy motion and homing remain separate.
+
+The check requires an existing valid home, 40 steps/mm, a stroke no greater
+than 7.5 mm, enough calibrated travel for that stroke plus the existing
+2 mm margin at each end, a commanded position within the stroke, both
+switches inactive, and the same timer and fault interlocks as `af vlive`.
+Do not perform homing merely to run this check while actuators are isolated;
+if a valid home is unavailable, use `af vlive` instead. A stored commanded
+position or switch reading does not independently prove physical position,
+travel or switch operation.
+
+While the virtual timer runs, either limit switch, loss of homing, a changed
+calibration, changed commanded position or a closed-loop fault stops the
+virtual edge stream and latches `source=physical_interlock`. Its detail bits
+are 1=upper switch, 2=lower switch, 4=homing/calibration/commanded-position
+change and 8=closed-loop fault. Other live faults and first-fault reporting
+remain unchanged. This check is not an actuator inhibit or an emergency stop.
+
+After independently securing the load and isolating actuators, configure the
+sensor and shadow parameters as above, replace `af vlive` with `af pcheck`,
+and use the same `af start`, readiness check, `af arm`, report and `af vexit`
+sequence. `af vreport` includes `physical_check authorized=0`, the simulated
+motor steps, the initial legacy commanded steps and `gpio_edges=0` for this
+diagnostic path. An isolated logic analyser may confirm that no STEP/DIR edges
+occur during the diagnostic; no command in this build authorizes an isolated
+physical STEP/DIR output test. Target interrupt timing for `af pcheck` has not
+been measured.
+
+## Locked physical backend
+
+The candidate physical owner shares the live planner and event-timed scheduler.
+It maps virtual direction through the legacy command sign, writes the existing
+STEP/DIR pins and updates the legacy **commanded** step count on STEP assertion.
+The continuous plan remains limited to 125 mm/s and 2000 mm/s^2; physical
+quantization is kept inside the configured stroke. These are not verified
+physical motion limits or measurements. The existing Auto-Resonance V2 path is
+unchanged: its speed reset at reversal and arrival is not used by this backend.
+
+The timing configured by `af vtime` applies to the shared scheduler; default
+5/5/10/5 us high/low/setup/hold values remain provisional and are not approved
+TB6600 module requirements. `SHIFTER_NON_INVERTED` configures the existing GPIO
+polarity at build time; its setting must be independently checked at the driver.
+Physical edge timestamps are read after the GPIO write to conservatively enforce
+the next minimum interval. Target interrupt latency, signal timing at the driver,
+and the complete 5 ms workload have not been measured for this backend.
+
+At 115200 baud, the locked-interface check is:
+
+```
+af mode physical
+af authorize
+af status
+af mode shadow
+```
+
+`af authorize` must be rejected and `af status` must show
+`authorized=0 commissioning_locked=1`. No terminal command or software-only
+authorization bypass can release this build's flash-resident commissioning lock.
+The implemented lifecycle requires separate physical selection, authorization,
+`af start` for acquisition and `af arm` after a valid PLL; the last two cannot
+activate the physical path while this lock is present. Any configuration change,
+stop, fault or completion revokes excitation authorization. During a normal
+controlled stop or a recoverable controller fault, `braking=1` means only
+bounded braking is being scheduled; no new excitation plans are accepted.
+Limit, timing, trajectory or safety-interlock faults instead cut the pulse stream
+immediately, which cannot guarantee bounded physical deceleration.
+
+The physical owner uses the calibrated travel, 2 mm margins, homing, commanded
+position, switches, sensor safety and existing fault latch. `af vfault` retains
+the first virtual/physical fault; `source=physical_interlock` detail bits include
+1=upper limit, 2=lower limit, 4=homing/calibration/position change, 8=existing
+motion fault, 16=authorization/sensor/output interlock, 32=inconsistent edge
+state, 64=legacy safety/stop-path interruption and 128=expired plan.
+`af vreport` reports `physical_backend` commanded steps and `physical_irq`
+execution times after a physical session; these are not independently measured
+carriage motion. `af diag` complete update timing includes preempting TIM6 work.
+
+No isolated physical-output verification command is available in this locked
+build. Before a separately reviewed firmware can permit isolated STEP/DIR
+verification, establish and verify the external inhibit/emergency-stop chain,
+vertical-load retention, driver-terminal timing and polarity, calibrated usable
+travel, and physical velocity and acceleration limits. Verify isolated signals
+and combined timing before considering supervised motion. Do not remove the
+commissioning lock as a software-only substitute for those prerequisites.
+
+For the archived input, ideal 50 us host replay with the agreed 127.324 mm/s
+upper limit and 2000 mm/s^2 gave 1.852 mm RMS / 4.046 mm maximum continuous
+error versus raw; quantized versus continuous error was 0.00783 mm RMS /
+0.01806 mm maximum. Raw 5 ms finite differences reached 158.745 mm/s and
+3535.786 mm/s^2, exceeding the respective limits in 749 and 1115 samples.
+These results support constraint-induced tracking error rather than step
+quantization as its dominant source; they do not prove a unique cause or
+physical performance. The replay peaked at 122.262 mm/s, below both the
+agreed and the diagnostic's nominal 125 mm/s ceilings. The separate ideal
+6.325 us reversal counterexample became a 20 us virtual gap with a provisional
+20 us period and 1 us host ticks, not with the production 50 us tick.

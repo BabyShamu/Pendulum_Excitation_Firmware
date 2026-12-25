@@ -14,6 +14,19 @@ def test_actual_parser_and_shadow_lifecycle(tmp_path):
     start = source.index("static uint8_t PracticalAfParseUnsigned(const char *text, unsigned long *value)\n{")
     end = source.index("\nstatic void PrintLiveTelemetry(void)\n{", start)
     (tmp_path / "af_parser.inc").write_text(source[start:end], encoding="utf-8")
+    start = source.index("typedef struct\n{\n    practical_af_state_t controller;")
+    end = source.index("\nstatic uint8_t g_afDiagnosticPending;", start)
+    typedef = source[start:end]
+    start = source.index("static void CapturePracticalAfDiagnostics(")
+    end = source.index("\nstatic uint8_t PracticalAfParseUnsigned(", start)
+    firmware_id = next(line for line in source.splitlines() if line.startswith("#define FIRMWARE_ID "))
+    (tmp_path / "af_report.inc").write_text(firmware_id + "\n" + typedef + "\n" + source[start:end], encoding="utf-8")
+    start = source.index("static uint8_t AppendAfStatus(")
+    end = source.index("\nstatic void PrintPracticalAdaptiveFourierConfig(", start)
+    (tmp_path / "af_status.inc").write_text(source[start:end], encoding="utf-8")
+    start = source.index("static uint8_t PracticalAfForegroundAllowed(void)\n{")
+    end = source.index("\nstatic void FormatUint64Decimal(", start)
+    (tmp_path / "af_foreground.inc").write_text(source[start:end], encoding="utf-8")
 
     names = ("practical_adaptive_fourier", "adaptive_pll", "fourier_scheduler",
              "actuator_compensation", "excitation_scaling", "fourier_command",

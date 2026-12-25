@@ -10,6 +10,8 @@
 #define HAL_UART_STATE_READY 0U
 #define HAL_OK 0U
 #define TICK_INT_PRIORITY 15U
+#define TIM6_TRAJECTORY_OWNER_VIRTUAL_DIAGNOSTIC 4U
+#define TIM6_TRAJECTORY_OWNER_AF_PHYSICAL 5U
 #define RCC_CR_HSION 1U
 #define RCC_CR_HSIRDY 2U
 #define RCC_CR_PLLON 4U
@@ -75,6 +77,9 @@ typedef struct { void *Instance; DMA_HandleTypeDef *hdmarx; uint8_t RxState; } U
 
 static uint8_t g_uartDmaRxBuf[64], g_rxLineTooLong, g_lastRxWasCr;
 static uint8_t g_uartDiscardLine, g_suppressPromptOnce, g_recording, g_parametricTestRunning;
+static uint8_t g_virtualDiagnosticSession, g_virtualDiagnosticLive;
+static uint32_t g_tim6TrajectoryOwner;
+static uint8_t af_active, af_foreground_allowed = 1U;
 static uint8_t g_sineRunning, g_parametricRunning, g_arv2Running;
 static uint8_t g_parametricClosedLoopRunning, g_phaseTrackedSineRunning, g_parametricV2Enabled;
 static uint16_t g_uartDmaRxPosition;
@@ -85,6 +90,8 @@ static volatile uint32_t g_uartErrors;
 static char g_rxBuf[UART_RX_BUF_SIZE], received[UART_RX_BUF_SIZE], uartOutput[200];
 static uint32_t g_rxIdx, g_accelHzPerSec, g_currentHz, g_targetHz, commands;
 static void UartPrint(const char *text) { snprintf(uartOutput, sizeof(uartOutput), "%s", text); }
+static uint8_t PracticalAfIsActive(void) { return af_active; }
+static uint8_t PracticalAfForegroundAllowed(void) { return af_foreground_allowed; }
 static void Error_Handler(void) { assert(0); }
 static uint8_t HAL_UARTEx_ReceiveToIdle_DMA(UART_HandleTypeDef *uart, uint8_t *buffer, size_t size)
 {
@@ -101,6 +108,8 @@ static void ProcessLine(char *line)
         g_arv2Running = 1U;
     else if (strcmp(line, "parametric stop") == 0)
         g_arv2Running = 0U;
+    else if (strcmp(line, "af start") == 0)
+        af_active = 1U;
 }
 
 #include "stage92a_actual.inc"
@@ -194,6 +203,29 @@ int main(void)
     receive("af stop\r\n", 9U);
     PollUart();
     assert(commands == 13U && strcmp(received, "af stop") == 0);
+    af_active = 1U;
+    assert(PracticalAfCommandAllowed("AF status", 9U));
+    assert(PracticalAfCommandAllowed("stop", 4U));
+    assert(PracticalAfCommandAllowed("STOP", 4U));
+    assert(!PracticalAfCommandAllowed("stops", 5U));
+    assert(!PracticalAfCommandAllowed("req 1 sine", 10U));
+    assert(!PracticalAfCommandAllowed("a", 1U));
+    af_foreground_allowed = 0U;
+    receive("af status\r\n", 11U);
+    PollUart();
+    assert(commands == 13U);
+    af_foreground_allowed = 1U;
+    for (unsigned i = 0U; i < 10U; ++i)
+        PollUart();
+    assert(commands == 14U && strcmp(received, "af status") == 0);
+    PollUart();
+    af_active = 0U;
+    receive("af start\r\naf diag\r\n", 19U);
+    PollUart();
+    assert(af_active && commands == 15U && strcmp(received, "af start") == 0);
+    for (unsigned i = 0U; i < 10U; ++i)
+        PollUart();
+    assert(commands == 16U && strcmp(received, "af diag") == 0);
 
     g_accelHzPerSec = 900U;
     g_currentHz = 50U;

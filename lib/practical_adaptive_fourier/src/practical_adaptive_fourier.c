@@ -7,6 +7,7 @@
 #include "diag_protocol.h"
 
 #include <math.h>
+#include <stdatomic.h>
 #include <string.h>
 
 static const practical_af_config_t practical_af_default_config = {
@@ -201,8 +202,9 @@ void practical_af_fault(practical_af_state_t *state, adaptive_pll_input_status_t
 {
     if (state != NULL)
     {
-        state->lifecycle = PRACTICAL_AF_FAULTED;
         state->fault_status = reason;
+        atomic_signal_fence(memory_order_release);
+        state->lifecycle = PRACTICAL_AF_FAULTED;
         state->motion_authorized = false;
         state->motion_authorized_m = 0.0f;
         state->raw_fourier_m = 0.0f;
