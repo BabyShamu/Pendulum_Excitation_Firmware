@@ -53,6 +53,11 @@ static void fault_latches(void)
     assert(af_virtual_init(&s, &c, 0, 0) == 0);
     assert(af_virtual_tick(&s, 1, 3, 1, 1) == AF_VIRTUAL_NO_EDGE);
     assert(s.fault == AF_VIRTUAL_POSITION_ERROR);
+
+    assert(af_virtual_init(&s, &c, 0, 0) == 0);
+    s.fault = AF_VIRTUAL_ESTOP;
+    assert(af_virtual_tick(&s, 1, 1, 1, 1) == AF_VIRTUAL_NO_EDGE);
+    assert(s.fault == AF_VIRTUAL_ESTOP && s.position_steps == 0);
 }
 
 static void clock_wrap_and_config(void)

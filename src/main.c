@@ -43,7 +43,7 @@
 #define UART_TX_RING_SIZE 1024U
 #define CLOCK_WAIT_LOOPS 3000000U
 #define AF_COMMAND_SLACK_US 250U
-#define FIRMWARE_ID "stage10.2-estop-monitor-locked"
+#define FIRMWARE_ID "stage10.2-plan-cleanup-locked"
 
 // Set to 1 for normal level-shifter outputs.
 // Set to 0 if your stage inverts logic.
@@ -571,7 +571,8 @@ typedef enum
     VIRTUAL_SOURCE_METRICS,
     VIRTUAL_SOURCE_UART,
     VIRTUAL_SOURCE_SHADOW,
-    VIRTUAL_SOURCE_PHYSICAL_INTERLOCK
+    VIRTUAL_SOURCE_PHYSICAL_INTERLOCK,
+    VIRTUAL_SOURCE_ESTOP
 } VirtualFaultSource;
 typedef struct
 {
@@ -583,6 +584,11 @@ typedef struct
     uint8_t stepHigh;
     float referenceMm, velocityMmS, accelerationMmS2, targetMm;
 } VirtualFaultSnapshot;
+static void VirtualDiagnosticCaptureFault(VirtualFaultSource source, uint32_t detail,
+                                          uint32_t now, uint32_t interval, uint32_t commandUs,
+                                          uint32_t planIndex, int32_t desired,
+                                          float position, float velocity, float acceleration,
+                                          float target);
 static VirtualFaultSnapshot g_virtualFaultSnapshot;
 static volatile uint8_t g_virtualDiagnosticSession;
 static volatile uint8_t g_virtualDiagnosticRunning;
@@ -685,9 +691,31 @@ static void EstopTrip(void)
     g_afPhysicalAuthorized = 0U;
     g_afPhysicalRequested = 0U;
     g_virtualLivePlanValid[0] = g_virtualLivePlanValid[1] = 0U;
+    if (g_virtualDiagnosticSession != 0U && g_virtualDiagnosticLive != 0U)
+    {
+        g_virtualLiveBrakeReason = 2U;
+        g_virtualDiagnosticState.fault = AF_VIRTUAL_ESTOP;
+        g_virtualDiagnosticRunning = 0U;
+        g_virtualDiagnosticEnd = 3U;
+    }
     TIM6->CR1 &= ~TIM_CR1_CEN;
+    TIM6->SR = 0U;
+    HAL_NVIC_ClearPendingIRQ(TIM6_DAC_IRQn);
     TIM7->CR1 &= ~TIM_CR1_CEN;
+    TIM7->SR = 0U;
+    HAL_NVIC_ClearPendingIRQ(TIM7_DAC_IRQn);
+    g_tim6TrajectoryOwner = TIM6_TRAJECTORY_OWNER_NONE;
     HAL_GPIO_WritePin(STEP_PORT, STEP_PIN, ActiveState(0U));
+    if (g_virtualDiagnosticSession != 0U && g_virtualDiagnosticLive != 0U)
+    {
+        uint32_t now = TIM2->CNT;
+        VirtualDiagnosticCaptureFault(
+            VIRTUAL_SOURCE_ESTOP, 0U, now,
+            now - g_virtualDiagnosticLastTickUs, now, g_virtualLiveHaveIndex != 0U ?
+                g_virtualLiveLastIndex : UINT32_MAX,
+            g_virtualDiagnosticState.position_steps, g_virtualLivePositionMm,
+            g_virtualLiveVelocityMmS, g_virtualLiveAccelerationMmS2, 0.0f);
+    }
 }
 
 static uint8_t EstopBlocked(void)
@@ -729,9 +757,9 @@ static void EstopService(void)
     }
     else
     {
-        if (g_tim6TrajectoryOwner == TIM6_TRAJECTORY_OWNER_VIRTUAL_DIAGNOSTIC)
+        if (g_virtualDiagnosticSession != 0U && g_virtualDiagnosticLive != 0U)
         {
-            g_virtualDiagnosticState.fault = AF_VIRTUAL_INVALID_INPUT;
+            g_virtualDiagnosticState.fault = AF_VIRTUAL_ESTOP;
             g_virtualDiagnosticEnd = 3U;
             VirtualStepDiagnosticStop();
         }
@@ -801,6 +829,12 @@ void TIM6_DAC_IRQHandler(void)
     if ((TIM6->SR & TIM_SR_UIF) != 0U)
     {
         TIM6->SR = 0U;
+        if (g_estopLatched != 0U || g_estopPending != 0U ||
+            g_tim6TrajectoryOwner == TIM6_TRAJECTORY_OWNER_NONE)
+        {
+            TIM6->CR1 &= ~TIM_CR1_CEN;
+            return;
+        }
         if (g_tim6TrajectoryOwner == TIM6_TRAJECTORY_OWNER_SINE ||
             g_tim6TrajectoryOwner == TIM6_TRAJECTORY_OWNER_PARAMETRIC ||
             g_tim6TrajectoryOwner == TIM6_TRAJECTORY_OWNER_RETURN_ZERO)
@@ -824,6 +858,11 @@ void TIM7_DAC_IRQHandler(void)
     if ((TIM7->SR & TIM_SR_UIF) != 0U)
     {
         TIM7->SR = 0U;
+        if (g_estopLatched != 0U || g_estopPending != 0U)
+        {
+            TIM7->CR1 &= ~TIM_CR1_CEN;
+            return;
+        }
         ManualStepTimerOnTimer();
     }
 }
@@ -2365,8 +2404,8 @@ static void VirtualStepDiagnosticStop(void)
          * Keep the commanded count for diagnostics, but require a new home. */
         if (g_virtualDiagnosticEnd == 3U || g_virtualDiagnosticState.fault != AF_VIRTUAL_OK)
             g_homed = 0U;
-        g_virtualLivePlanValid[0] = g_virtualLivePlanValid[1] = 0U;
     }
+    g_virtualLivePlanValid[0] = g_virtualLivePlanValid[1] = 0U;
     g_virtualDiagnosticRunning = 0U;
     if (primask == 0U)
         __enable_irq();
@@ -2435,8 +2474,7 @@ static void PhysicalEmergencyStop(uint32_t detail)
 {
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
-    if (g_afPhysicalOutput != 0U && g_virtualDiagnosticSession != 0U &&
-        g_tim6TrajectoryOwner == TIM6_TRAJECTORY_OWNER_AF_PHYSICAL)
+    if (g_afPhysicalOutput != 0U && g_virtualDiagnosticSession != 0U)
     {
         uint32_t now = TIM2->CNT;
         if ((detail & 3U) != 0U)
@@ -2444,8 +2482,10 @@ static void PhysicalEmergencyStop(uint32_t detail)
             g_closedLoopFault = (detail & 1U) != 0U ? 1U : 2U;
             g_closedLoopFaultPending = 1U;
         }
-        g_virtualDiagnosticState.fault = AF_VIRTUAL_INVALID_INPUT;
-        VirtualDiagnosticCaptureFault(VIRTUAL_SOURCE_PHYSICAL_INTERLOCK, detail, now,
+        g_virtualDiagnosticState.fault =
+            detail == 256U ? AF_VIRTUAL_ESTOP : AF_VIRTUAL_INVALID_INPUT;
+        VirtualDiagnosticCaptureFault(detail == 256U ? VIRTUAL_SOURCE_ESTOP :
+                                      VIRTUAL_SOURCE_PHYSICAL_INTERLOCK, detail, now,
                                       now - g_virtualDiagnosticLastTickUs, now,
                                       UINT32_MAX, g_virtualDiagnosticState.position_steps,
                                       g_virtualLivePositionMm, g_virtualLiveVelocityMmS,
@@ -2531,6 +2571,8 @@ static void VirtualLiveOnTimer(uint32_t now, uint32_t interval)
     VirtualFaultSource source = VIRTUAL_SOURCE_NONE;
     uint8_t found = 0U;
 
+    if (g_estopLatched != 0U || g_estopPending != 0U)
+        return;
     if (interval > g_virtualDiagnosticState.config.max_tick_us)
     {
         g_virtualDiagnosticState.fault = AF_VIRTUAL_TICK_LATE;
@@ -2635,8 +2677,11 @@ static void VirtualLiveOnTimer(uint32_t now, uint32_t interval)
                 if (af_virtual_evaluate_plan(&g_virtualLivePlans[i], now, &position,
                                              &velocity, &acceleration) != 0)
                 {
-                    g_virtualDiagnosticState.fault = AF_VIRTUAL_INVALID_INPUT;
-                    source = VIRTUAL_SOURCE_PLAN_EVALUATION;
+                    if (g_virtualDiagnosticState.fault == AF_VIRTUAL_OK)
+                    {
+                        g_virtualDiagnosticState.fault = AF_VIRTUAL_INVALID_INPUT;
+                        source = VIRTUAL_SOURCE_PLAN_EVALUATION;
+                    }
                 }
                 commandUs = g_virtualLivePlans[i].measurement_us;
                 planIndex = g_virtualLivePlans[i].index;
@@ -2646,12 +2691,14 @@ static void VirtualLiveOnTimer(uint32_t now, uint32_t interval)
                 break;
             }
         }
-        if (!found && (int32_t)(now - g_virtualLiveFirstStartUs) >= 0)
+        if (!found && g_virtualDiagnosticState.fault == AF_VIRTUAL_OK &&
+            (int32_t)(now - g_virtualLiveFirstStartUs) >= 0)
         {
             g_virtualDiagnosticState.fault = AF_VIRTUAL_STALE;
             source = VIRTUAL_SOURCE_PLAN_MISSING;
         }
-        if (found && (!isfinite(position) ||
+        if (found && g_virtualDiagnosticState.fault == AF_VIRTUAL_OK &&
+            (!isfinite(position) ||
                       position < -g_virtualLiveStrokeMm - 0.0001f ||
                       position > g_virtualLiveStrokeMm + 0.0001f ||
                       fabsf(velocity) > 127.325f || fabsf(acceleration) > 2000.1f))
@@ -3146,6 +3193,7 @@ static const char *VirtualFaultSourceName(VirtualFaultSource source)
     case VIRTUAL_SOURCE_UART: return "uart";
     case VIRTUAL_SOURCE_SHADOW: return "shadow";
     case VIRTUAL_SOURCE_PHYSICAL_INTERLOCK: return "physical_interlock";
+    case VIRTUAL_SOURCE_ESTOP: return "estop";
     default: return "unknown";
     }
 }
@@ -7760,12 +7808,38 @@ static void ProcessLine(char *line)
 
     if (strcmp(line, "estop status") == 0)
     {
-        char msg[100];
+        char msg[180];
+        uint32_t primask;
+        uint8_t inputOpen, latched, homed, stepActive, tim6Enabled, tim7Enabled;
+        uint8_t owner, authorized, requested, pendingPlans;
         (void)EstopBlocked();
+        primask = __get_PRIMASK();
+        __disable_irq();
+        inputOpen = HAL_GPIO_ReadPin(ESTOP_PORT, ESTOP_PIN) != GPIO_PIN_RESET;
+        latched = g_estopLatched;
+        homed = g_homed;
+        stepActive = HAL_GPIO_ReadPin(STEP_PORT, STEP_PIN) == ActiveState(1U);
+        tim6Enabled = (TIM6->CR1 & TIM_CR1_CEN) != 0U;
+        tim7Enabled = (TIM7->CR1 & TIM_CR1_CEN) != 0U;
+        owner = g_tim6TrajectoryOwner;
+        authorized = g_afPhysicalAuthorized;
+        requested = g_afPhysicalRequested;
+        pendingPlans = (g_virtualLivePlanValid[0] != 0U) +
+                       (g_virtualLivePlanValid[1] != 0U);
+        if (primask == 0U)
+            __enable_irq();
         snprintf(msg, sizeof(msg),
                  "estop input=%s latched=%u home=%u monitor=software_only\r\n",
-                 HAL_GPIO_ReadPin(ESTOP_PORT, ESTOP_PIN) == GPIO_PIN_RESET ? "released" : "open",
-                 (unsigned int)g_estopLatched, (unsigned int)g_homed);
+                 inputOpen != 0U ? "open" : "released",
+                 (unsigned int)latched, (unsigned int)homed);
+        UartPrint(msg);
+        snprintf(msg, sizeof(msg),
+                 "estop inhibit step_active=%u tim6_cen=%u tim7_cen=%u owner=%u "
+                 "af_authorized=%u af_requested=%u pending_plans=%u\r\n",
+                 (unsigned int)stepActive, (unsigned int)tim6Enabled,
+                 (unsigned int)tim7Enabled, (unsigned int)owner,
+                 (unsigned int)authorized, (unsigned int)requested,
+                 (unsigned int)pendingPlans);
         UartPrint(msg);
         return;
     }

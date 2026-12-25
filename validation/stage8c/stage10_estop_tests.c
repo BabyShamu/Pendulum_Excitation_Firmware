@@ -8,16 +8,24 @@ typedef struct { uint32_t CR1, SR; } FakeTimer;
 static FakeTimer timer6, timer7;
 #define TIM6 (&timer6)
 #define TIM7 (&timer7)
+typedef struct { uint32_t CNT; } FakeTimer2;
+static FakeTimer2 timer2;
+#define TIM2 (&timer2)
 #define TIM_CR1_CEN 1U
+#define TIM_SR_UIF 1U
 #define TIM6_DAC_IRQn 1U
 #define TIM7_DAC_IRQn 2U
 #define TIM6_TRAJECTORY_OWNER_NONE 0U
+#define TIM6_TRAJECTORY_OWNER_SINE 1U
+#define TIM6_TRAJECTORY_OWNER_PARAMETRIC 2U
+#define TIM6_TRAJECTORY_OWNER_RETURN_ZERO 3U
 #define TIM6_TRAJECTORY_OWNER_VIRTUAL_DIAGNOSTIC 4U
 #define TIM6_TRAJECTORY_OWNER_AF_PHYSICAL 5U
 #define CLOSED_LOOP_PHASE_IDLE 0U
 #define MANUAL_STOP_REASON_NONE 0U
 #define RETURN_TO_ZERO_IDLE 0U
 #define AF_VIRTUAL_INVALID_INPUT 1U
+#define AF_VIRTUAL_ESTOP 6U
 #define ADAPTIVE_PLL_INPUT_REJECTED 4U
 #define ESTOP_PORT 1U
 #define ESTOP_PIN 6U
@@ -36,9 +44,17 @@ static FakeTimer timer6, timer7;
 static volatile uint8_t g_estopLatched = 1U, g_estopPending = 1U, g_homed;
 static volatile uint32_t g_estopGeneration;
 static uint32_t g_travelSteps;
+static volatile uint8_t g_virtualDiagnosticSession, g_virtualDiagnosticLive;
+static volatile uint8_t g_virtualDiagnosticRunning, g_virtualDiagnosticEnd;
+static volatile uint8_t g_virtualLiveBrakeReason, g_virtualLivePlanValid[2];
+static volatile uint32_t g_virtualDiagnosticLastTickUs;
+static uint32_t g_virtualLiveLastIndex;
+static uint8_t g_virtualLiveHaveIndex;
+static volatile float g_virtualLivePositionMm, g_virtualLiveVelocityMmS;
+static volatile float g_virtualLiveAccelerationMmS2;
 static volatile uint8_t g_afPhysicalAuthorized, g_afPhysicalRequested, g_afPhysicalOutput;
-static volatile uint8_t g_virtualLivePlanValid[2];
 static uint8_t g_tim6TrajectoryOwner, g_closedLoopActuatorPhase;
+static uint32_t g_tim6IrqCount, tim6_callbacks, tim7_callbacks;
 static uint8_t g_manualStepPulseHigh, g_manualMotionDirection, g_manualMotionStopPending;
 static uint8_t g_homingActive, g_run, g_sineRunning, g_parametricRunning;
 static uint8_t g_parametricV2Enabled, g_v2TestRunning, g_parametricTestRunning;
@@ -46,8 +62,15 @@ static uint8_t g_parametricClosedLoopRunning, g_parametricClosedLoopExperimentMo
 static uint8_t g_phaseTrackedSineRunning, g_arv2Running, g_returnToZeroState;
 static int32_t g_parametricV2TargetSteps, g_parametricClosedLoopTargetSteps, g_positionSteps;
 static float g_parametricV2SpeedHz;
-static uint8_t g_virtualDiagnosticEnd;
-static struct { uint32_t fault; } g_virtualDiagnosticState;
+static struct { uint32_t fault, last_rise_us, last_fall_us; int32_t position_steps; uint8_t high; }
+    g_virtualDiagnosticState;
+typedef enum
+{
+    VIRTUAL_SOURCE_NONE = 0,
+    VIRTUAL_SOURCE_PLAN_MISSING = 3,
+    VIRTUAL_SOURCE_ESTOP = 14
+} VirtualFaultSource;
+static uint32_t captured_fault_source;
 static uint32_t g_practicalAdaptiveFourier;
 static uint8_t input_open, exti_pending, step_high, fake_af, inject_on_report;
 static uint8_t g_stepStopReason, g_closedLoopFault, g_latestAngleSampleValid;
@@ -63,10 +86,31 @@ static void __disable_irq(void) {}
 static void __enable_irq(void) {}
 static uint8_t ActiveState(uint8_t on) { return on; }
 static uint8_t HAL_GPIO_ReadPin(uint32_t port, uint32_t pin)
-{ assert(port == ESTOP_PORT && pin == ESTOP_PIN); return input_open; }
+{
+    if (port == ESTOP_PORT && pin == ESTOP_PIN)
+        return input_open;
+    assert(port == STEP_PORT && pin == STEP_PIN);
+    return step_high;
+}
 static void HAL_GPIO_WritePin(uint32_t port, uint32_t pin, uint8_t value)
 { assert(port == STEP_PORT && pin == STEP_PIN); step_high = value; }
-static void HAL_NVIC_ClearPendingIRQ(uint32_t irq) { (void)irq; }
+static void HAL_NVIC_ClearPendingIRQ(uint32_t irq)
+{ (void)irq; timer6.SR = timer7.SR = 0U; }
+static void ParametricV2OnTimer(void) { tim6_callbacks++; }
+static void VirtualStepDiagnosticOnTimer(void) { tim6_callbacks++; }
+static void ClosedLoopActuatorOnTimer(void) { tim6_callbacks++; }
+static void ManualStepTimerOnTimer(void) { tim7_callbacks++; }
+static void VirtualDiagnosticCaptureFault(VirtualFaultSource source, uint32_t detail,
+                                          uint32_t now, uint32_t interval, uint32_t commandUs,
+                                          uint32_t planIndex, int32_t desired,
+                                          float position, float velocity, float acceleration,
+                                          float target)
+{
+    (void)detail; (void)now; (void)interval; (void)commandUs; (void)planIndex;
+    (void)desired; (void)position; (void)velocity; (void)acceleration; (void)target;
+    if (captured_fault_source == VIRTUAL_SOURCE_NONE)
+        captured_fault_source = (uint32_t)source;
+}
 void EXTI9_5_IRQHandler(void);
 static void UartPrint(const char *text)
 {
@@ -93,6 +137,7 @@ static uint8_t UpperLimitPressed(void) { return 0U; }
 static uint8_t LowerLimitPressed(void) { return 0U; }
 
 #include "stage101_estop.inc"
+#include "stage101_estop_irq.inc"
 
 static void DelayUs(uint32_t us)
 {
@@ -130,6 +175,15 @@ int main(void)
     assert(strstr(output, "acknowledged: home required") && !g_estopLatched);
     assert(EstopTryStepHigh() && step_high);
 
+    g_virtualLivePlanValid[0] = 1U;
+    output[0] = '\0';
+    command(status);
+    assert(strstr(output, "pending_plans=1"));
+    g_virtualLivePlanValid[1] = 1U;
+    output[0] = '\0';
+    command(status);
+    assert(strstr(output, "pending_plans=2"));
+
     input_open = exti_pending = 1U;
     EXTI9_5_IRQHandler();
     input_open = 0U;
@@ -151,6 +205,7 @@ int main(void)
     g_homingActive = 1U;
     assert(CompleteHome(100U) && g_homed && !g_homingActive);
     assert(g_positionSteps == 0 && g_travelSteps == 100U);
+    assert(!g_virtualLivePlanValid[0] && !g_virtualLivePlanValid[1]);
 
     g_homed = g_afPhysicalAuthorized = g_afPhysicalRequested = 1U;
     g_virtualLivePlanValid[0] = g_virtualLivePlanValid[1] = 1U;
@@ -162,12 +217,15 @@ int main(void)
     g_parametricV2TargetSteps = g_parametricClosedLoopTargetSteps = 100;
     timer6.CR1 = timer7.CR1 = TIM_CR1_CEN;
     g_tim6TrajectoryOwner = 1U;
+    timer6.SR = timer7.SR = 1U;
     input_open = exti_pending = 1U;
     EXTI9_5_IRQHandler();
     assert(g_estopLatched && g_estopPending && !g_homed && !step_high);
     assert(!g_afPhysicalAuthorized && !g_afPhysicalRequested);
     assert(!g_virtualLivePlanValid[0] && !g_virtualLivePlanValid[1]);
     assert(!(timer6.CR1 & TIM_CR1_CEN) && !(timer7.CR1 & TIM_CR1_CEN));
+    assert(timer6.SR == 0U && timer7.SR == 0U);
+    assert(g_tim6TrajectoryOwner == TIM6_TRAJECTORY_OWNER_NONE);
     EstopService();
     assert(!g_run && !g_sineRunning && !g_parametricRunning && !g_homingActive);
     assert(!g_manualMotionDirection && !g_manualStepPulseHigh);
@@ -200,13 +258,34 @@ int main(void)
     command(ack);
 
     g_tim6TrajectoryOwner = TIM6_TRAJECTORY_OWNER_VIRTUAL_DIAGNOSTIC;
+    g_virtualDiagnosticSession = g_virtualDiagnosticLive = 1U;
+    g_virtualDiagnosticRunning = 1U;
+    g_virtualLivePlanValid[0] = g_virtualLivePlanValid[1] = 1U;
     fake_af = 1U;
     input_open = exti_pending = 1U;
     EXTI9_5_IRQHandler();
+    assert(captured_fault_source == VIRTUAL_SOURCE_ESTOP);
+    assert(!g_virtualDiagnosticRunning && g_virtualDiagnosticEnd == 3U);
+    assert(g_virtualDiagnosticState.fault == AF_VIRTUAL_ESTOP);
+    assert(!g_virtualLivePlanValid[0] && !g_virtualLivePlanValid[1]);
+    captured_fault_source = VIRTUAL_SOURCE_PLAN_MISSING;
+    EstopTrip();
+    assert(captured_fault_source == VIRTUAL_SOURCE_PLAN_MISSING);
     EstopService();
     assert(virtual_stops == 1U && af_faults == 2U && !fake_af);
-    assert(g_virtualDiagnosticEnd == 3U && g_virtualDiagnosticState.fault == AF_VIRTUAL_INVALID_INPUT);
+    assert(g_virtualDiagnosticEnd == 3U && g_virtualDiagnosticState.fault == AF_VIRTUAL_ESTOP);
+    output[0] = '\0';
+    command(status);
+    assert(strstr(output, "estop input=open latched=1 home=0"));
+    assert(strstr(output, "step_active=0 tim6_cen=0 tim7_cen=0 owner=0"));
+    assert(strstr(output, "af_authorized=0 af_requested=0 pending_plans=0"));
     assert(!StepOne(1000U, 1U, 1U) && g_stepStopReason == STEP_STOP_REASON_ESTOP);
+    timer6.CR1 = timer7.CR1 = TIM_CR1_CEN;
+    timer6.SR = timer7.SR = TIM_SR_UIF;
+    TIM6_DAC_IRQHandler();
+    TIM7_DAC_IRQHandler();
+    assert(!tim6_callbacks && !tim7_callbacks);
+    assert(!(timer6.CR1 & TIM_CR1_CEN) && !(timer7.CR1 & TIM_CR1_CEN));
     input_open = 0U;
     command(ack);
     fake_af = 1U;

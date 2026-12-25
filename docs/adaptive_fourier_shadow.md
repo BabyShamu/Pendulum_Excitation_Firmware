@@ -1,81 +1,66 @@
 # Adaptive Fourier production shadow
 
-The `nucleo_g474re` build reports `stage10.2-estop-monitor-locked`. It contains a
-physical STEP/DIR backend, but its commissioning gate is locked and cannot be
-released by a terminal command. It is not an actuator interlock: independently isolate
-the stepper, latch, magnet and any other applicable actuators before upload,
-reset, serial connection and testing. Secure the vertical load against descent
-before isolating motor power; power removal may release its holding torque.
-The normal firmware commands the latch open at startup. Serial `stop` is not an
-independently verified emergency stop.
+The current `nucleo_g474re` source identifies itself as
+`stage10.2-plan-cleanup-locked`. It contains a physical STEP/DIR backend, but
+the commissioning gate remains locked and cannot be released by a terminal
+command. The firmware commands the servo latch open at startup. Keep all
+actuators isolated for software verification; serial `stop` is not an
+independent emergency stop.
 
 ## Motor power interruption and restart
 
-The operator reports that the button's COM and NC contacts are connected to
-GND and PA6 (D12), respectively. Independent motor-power interruption is not
-connected. The operator reports a mechanical bolt that supports the unpowered
-carriage, which can fall onto it; its suitability for an interrupted moving
-load remains unverified. Roman's earlier approval of experimental work does
-not establish approval of this physical controller.
+The operator reports an installed, independent interruption of TB6600 driver
+power: the STM32 remains USB-powered, and driver power returns immediately
+when the emergency stop is released. The operator also reports PA6/D12
+monitoring is connected and passed on-target checks. Separately, the carriage
+is reported to descend slowly under gravity after driver power loss, with a
+bottom rail stop preventing further travel. These are operator-reported
+observations, not measurements independently available in this repository.
+The switching-device part number, its DC/inrush/inductive ratings, descent
+speed, and end-stop impact capacity are not specified here.
 
 PA6 uses an internal pull-up: LOW means the NC contact is closed; HIGH means
-the contact is open or the wire is disconnected. An open event latches a
-software fault, cuts the STEP output, cancels trajectories and authorization,
-and invalidates home. The fault also starts latched after every MCU reset.
-Releasing the button does not clear it. `estop ack` succeeds only when the
-input is LOW and no event is pending; it does not restore home or motion.
+the contact is open or disconnected. A trip latches in the EXTI path, clears
+pending plans, disables TIM6/TIM7 and their pending update events, releases
+STEP, drops timer ownership, invalidates home, and cancels physical
+authorization. Active virtual Fourier sessions record `source=estop` and
+`code=6`; an earlier genuine scheduler fault remains the first-fault record.
+The fault starts latched after reset. Releasing the button does not clear it.
+`estop ack` requires a released input and no pending event; acknowledgement
+does not restore home, resume a session, or authorize motion.
 
-This is **software monitoring only**, not an independent E-stop or a motor
-power monitor. A short to ground, welded contact, MCU failure, or independent
-motor-power interruption may not be detected. In particular, motor-power loss
-does not itself cancel a trajectory or invalidate `g_homed`: emitted STEP
-pulses can advance the commanded count while the motor is unpowered. Restoring
-motor power while the controller is still issuing pulses could produce motion.
-The displayed commanded position and home state must therefore not be treated
-as trustworthy after any motor-power interruption. The physical Adaptive
-Fourier backend remains locked. Legacy motion paths are not covered by that
-lock, and the general `stop` command may request a return-to-zero trajectory;
-neither the lock nor that command substitutes for the independent E-stop.
+PA6 is **software monitoring**, not driver-power feedback: it cannot prove the
+driver supply is off or detect a short to ground, welded contact, or MCU
+failure. The separately reported power interrupter is the independent
+mechanism that removes driver power. Since power returns immediately on
+release, the no-restart behavior depends on the MCU having latched the PA6
+event; the locked firmware additionally requires fresh explicit commands and
+home remains invalid. The physical Adaptive Fourier backend remains locked.
+The lock does not disable legacy motion commands, so keep actuators isolated
+during software tests.
 
-Before physical Adaptive Fourier commissioning, establish a reviewed way for
-the powered MCU to detect and latch loss of motor supply or drive readiness,
-including loss during idle and homing. One candidate is an electrically
-appropriate, fail-closed, latched power-good signal; its circuit, source,
-voltage, polarity and GPIO are not yet specified. It must detect relevant
-interruptions until the firmware has recorded them, and cannot replace the
-independent E-stop. A separately reviewed restart-inhibit arrangement must
-prevent unexpected motion on restoration, including while STEP commands remain
-pending. Do not accept a terminal acknowledgement as hardware feedback. An
-alternative hardware design can be reviewed without assuming a new MCU GPIO,
-but must still prevent unexpected restart and ensure fresh position validity.
-
-The resulting production integration must cancel active and pending
-trajectories, inhibit further STEP output, latch the fault, clear physical
-authorization and invalidate homing on lost or unknown motor-power feedback. It must cover
-blocking homing as well as interrupt-driven motion. Restoration must not
-resume motion or validate the old commanded position: after the hardware and
-load are confirmed safe, require deliberate fault acknowledgement, a successful
-new home, and a fresh physical authorization and start. The current locked
-build now clears both pending live plans whenever the physical session stops
-and invalidates `g_homed` after an abnormal physical stop, preserving the
-commanded count as diagnostic history only. Normal termination does not
-invalidate home. Host mocks exercise those behaviors and reject a new
-physical authorization after conditions are restored but before home is
-re-established. This does not detect an unobserved power interruption and is
-not a replacement for a hardware-bound gate.
+Before supervised motion, have the installed interrupter's actual DC rating,
+inrush/inductive suitability, wiring, and independent operation reviewed.
+Do not infer a DC switching rating from the button's stated 5 A rating when
+the manufacturer does not specify DC voltage. Assess the reported gravity
+descent and bottom-stop impact for the carriage/load at the maximum credible
+position and speed; a stop that prevents further travel is not by itself proof
+that the impact is safe. Physical travel, usable stroke, velocity,
+acceleration, limit-switch response, STEP/DIR polarity/timing, and combined
+controller/interrupt timing also remain subject to physical verification.
 
 ### Non-actuating PA6 monitor check
 
-The button does not remove motor power. Before upload or reset, independently
-isolate **all** actuators, including the servo latch, and secure the vertical
-load with suitable support. The existing firmware commands the servo latch
-open at startup even if the PA6 input is open. Do not rely on the button,
-software or the bolt alone for isolation or load retention.
+For non-actuating checks, keep the physical backend locked and isolate all
+actuators, including the servo latch; securely support the carriage. The
+operator reports that pressing the emergency stop independently removes
+TB6600 power, but these terminal checks do not test its switching capacity or
+carriage retention.
 
 Using the `nucleo_g474re` environment, use VS Code's PlatformIO **Build**
 button, then its **Upload** button manually. Connect PuTTY at 115200 baud,
 8-N-1, no flow control. The startup identity must be
-`stage10.2-estop-monitor-locked`. This build starts latched even if the button
+`stage10.2-plan-cleanup-locked`. This build starts latched even if the button
 is released. With the button released, send:
 
 ```
@@ -86,7 +71,15 @@ estop status
 
 The first status reports `input=released latched=1 home=0`; acknowledgement
 reports `estop acknowledged: home required; explicit restart required`, and
-the second status reports `input=released latched=0 home=0`. An
+the second status reports `input=released latched=0 home=0`. Each status also prints the non-actuating
+firmware inhibit fields: `step_active`, `tim6_cen`, `tim7_cen`, timer `owner`,
+`af_authorized`, `af_requested`, and `pending_plans`. After acknowledgement
+expect `step_active=0`, both timer enables and authorization/request flags zero,
+and `pending_plans=0`. These are MCU state/pin readings, not driver-power
+feedback or measured carriage position. `pending_plans` counts valid buffer
+flags, not just unexpired plans; during an active session one of those buffers
+can contain an expired plan. Both flags must be zero after a session stops or
+exits. An
 `estop latched` event may also be printed while the pending stop is serviced.
 
 Press and hold the button, then send `estop status` and `estop ack`. Expect
@@ -102,8 +95,14 @@ again before restoring the wiring. Finally, start the MCU with the button
 pressed and confirm the same open/latched status and rejected acknowledgement.
 After releasing it, acknowledge explicitly and verify `home=0`.
 
-These are input-monitor checks only. They do not prove physical stopping,
-driver-terminal timing, motor-power interruption, or independent safety.
+After a virtual-live E-stop, use `af vfault`, `af vreport`, `af status`, and
+`estop status`. Expected first-fault output is `source=estop code=6` if E-stop
+was the first cause; the virtual report must be terminated and counts must
+remain unchanged on repeated reports after release. Then acknowledge only
+with the button released; expect `home=0`, `motion_authorized=0`, and no
+automatic restart. A pre-existing scheduler fault must not be overwritten.
+These checks do not prove driver-terminal signal quality, switching-device
+rating, or safe carriage descent.
 
 Use PuTTY at 115200 baud, 8-N-1, with no flow control. With the pendulum
 stationary, run `zero`. Configuration is changed while shadow is idle:
@@ -192,10 +191,15 @@ tests; the logs were not available locally for independent review. Those tests
 do not establish a timing budget with motor interrupts or validate STEP/DIR
 pulses, acceleration, servo PWM, homing, timeouts or interlock response.
 
-Physical commissioning remains blocked on a verified clock/timing budget,
-motion-path travel and acceleration protections, STEP/DIR timing, stale-input
-handling, independent actuator-inhibit and emergency-stop verification, and
-supervised hardware commissioning.
+The operator reports that the independent driver-power interrupter and PA6
+checks have passed on the workbench. The current repository has no captured
+target log or independent verification of the switching-device ratings,
+carriage descent/stop impact, physical travel and motion limits, driver-terminal
+STEP/DIR timing, or combined physical interrupt timing. A normally terminated
+15-second armed virtual experiment was subsequently reported as successfully
+completed, but its log was not available here and this newer firmware has not
+been target-tested. Physical commissioning is still NO-GO pending the physical
+acceptance items and a review of the evidence.
 
 ## Physical motion readiness: NO-GO
 

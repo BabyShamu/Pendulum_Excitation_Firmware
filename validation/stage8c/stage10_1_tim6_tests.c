@@ -47,6 +47,7 @@ static FakeDwt dwt;
 
 static uint32_t g_tim6TrajectoryOwner;
 static uint32_t g_tim6IrqCount, g_uartErrors, g_uartRxOverflowCount;
+static uint8_t g_estopLatched, g_estopPending;
 static uint32_t g_afClockHz = 160000000U;
 static uint8_t g_afTimingReady = 1U, g_uartRxOverflow, g_closedLoopFault;
 static uint8_t g_closedLoopFaultPending;
@@ -194,6 +195,85 @@ static void advance_timer(uint32_t elapsed)
     dwt.CYCCNT += 500U;
     timer6.SR = TIM_SR_UIF;
     TIM6_DAC_IRQHandler();
+}
+
+static void normal_termination_plan_cleanup(void)
+{
+    char live[] = "af vlive", start[] = "af start", arm[] = "af arm";
+    char exit[] = "af vexit", mode[] = "af mode physical", authorize[] = "af authorize";
+    uint32_t edges;
+
+    guarded_line(live);
+    guarded_line(start);
+    guarded_line(arm);
+    for (uint32_t i = 0U; i < 2U; i++)
+    {
+        uint32_t now = timer2.CNT;
+        g_practicalAdaptiveFourier.raw_fourier_m = 0.003f;
+        VirtualLivePublish(now, now, i);
+        for (uint32_t tick = 0U; tick < 100U; tick++)
+            advance_timer(50U);
+    }
+    assert(g_virtualLivePlanValid[0] && g_virtualLivePlanValid[1]);
+    g_practicalAdaptiveFourier.lifecycle = PRACTICAL_AF_NORMAL_TERMINATION;
+    fake_af = 0U;
+    VirtualLiveService();
+    for (uint32_t i = 0U; i < 2000U && g_virtualDiagnosticRunning; i++)
+        advance_timer(50U);
+    assert(!g_virtualDiagnosticRunning && g_virtualDiagnosticEnd == 2U);
+    assert(!g_virtualLivePlanValid[0] && !g_virtualLivePlanValid[1]);
+    assert(g_tim6TrajectoryOwner == TIM6_TRAJECTORY_OWNER_NONE);
+    assert((timer6.CR1 & TIM_CR1_CEN) == 0U && timer6.SR == 0U);
+    VirtualLivePublish(timer2.CNT, timer2.CNT, 2U);
+    assert(!g_virtualLivePlanValid[0] && !g_virtualLivePlanValid[1]);
+    edges = g_virtualDiagnosticEdgeCount;
+    guarded_line(exit);
+    assert(!g_virtualLivePlanValid[0] && !g_virtualLivePlanValid[1]);
+    VirtualLivePublish(timer2.CNT, timer2.CNT, 2U);
+    assert(!g_virtualLivePlanValid[0] && !g_virtualLivePlanValid[1]);
+
+    guarded_line(live);
+    assert(!g_virtualLivePlanValid[0] && !g_virtualLivePlanValid[1]);
+    advance_timer(50U);
+    assert(!g_virtualDiagnosticRunning && g_virtualDiagnosticEdgeCount == 0U);
+    assert(g_virtualDiagnosticState.position_steps == 0 && edges > 0U);
+    guarded_line(start);
+    guarded_line(arm);
+    g_practicalAdaptiveFourier.raw_fourier_m = 0.0f;
+    VirtualLivePublish(timer2.CNT, timer2.CNT, 0U);
+    for (uint32_t i = 0U; i < 100U; i++)
+        advance_timer(50U);
+    assert(g_virtualDiagnosticState.position_steps == 0 && g_virtualDiagnosticEdgeCount == 0U);
+    guarded_line("af stop");
+    for (uint32_t i = 0U; i < 2000U && g_virtualDiagnosticRunning; i++)
+        advance_timer(50U);
+    assert(!g_virtualLivePlanValid[0] && !g_virtualLivePlanValid[1]);
+
+    /* Exit clears residual validity without stopping an unrelated owner. */
+    g_virtualLivePlanValid[0] = g_virtualLivePlanValid[1] = 1U;
+    g_tim6TrajectoryOwner = TIM6_TRAJECTORY_OWNER_PARAMETRIC;
+    timer6.CR1 |= TIM_CR1_CEN;
+    guarded_line(exit);
+    assert(!g_virtualLivePlanValid[0] && !g_virtualLivePlanValid[1]);
+    assert(g_tim6TrajectoryOwner == TIM6_TRAJECTORY_OWNER_PARAMETRIC);
+    assert((timer6.CR1 & TIM_CR1_CEN) != 0U);
+    edges = g_virtualDiagnosticEdgeCount;
+    advance_timer(50U);
+    assert(g_virtualDiagnosticEdgeCount == edges);
+    timer6.CR1 = 0U;
+    g_tim6TrajectoryOwner = TIM6_TRAJECTORY_OWNER_NONE;
+
+    g_homed = 1U;
+    g_travelSteps = 1000U;
+    g_stepsPerMm = 40.0f;
+    g_positionSteps = 0;
+    guarded_line(mode);
+    guarded_line(authorize);
+    assert(ProductionPhysicalCommissioningReady() == 0U);
+    assert(g_afPhysicalAuthorized);
+    assert(!g_virtualLivePlanValid[0] && !g_virtualLivePlanValid[1]);
+    assert(!g_virtualDiagnosticRunning && g_virtualDiagnosticEdgeCount == edges &&
+           (timer6.CR1 & TIM_CR1_CEN) == 0U);
 }
 
 static int waveform_trial(float amplitude_mm, float phase, uint32_t tick_us)
@@ -1082,6 +1162,7 @@ int main(void)
     assert(!g_homed);
     physical_exit();
     lower_limit = g_closedLoopFault = g_closedLoopFaultPending = 0U;
+    normal_termination_plan_cleanup();
     printf("physical mock waveform cases=3 gpio_edges=%lu\n", (unsigned long)gpio_edge_count);
     return 0;
 }

@@ -23,7 +23,8 @@ typedef enum
     AF_VIRTUAL_STALE,
     AF_VIRTUAL_TICK_LATE,
     AF_VIRTUAL_POSITION_ERROR,
-    AF_VIRTUAL_INVALID_INPUT
+    AF_VIRTUAL_INVALID_INPUT,
+    AF_VIRTUAL_ESTOP
 } af_virtual_fault_t;
 
 typedef enum
