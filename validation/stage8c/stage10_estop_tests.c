@@ -300,6 +300,24 @@ int main(void)
     assert(StepOne(1000U, 1U, 1U));
     assert(!step_high && !g_homed && g_estopLatched);
     assert(!StepOne(1000U, 1U, 1U) && g_stepStopReason == STEP_STOP_REASON_ESTOP);
+
+    input_open = 0U;
+    command(ack);
+    g_virtualDiagnosticSession = 1U;
+    g_virtualDiagnosticLive = 0U;
+    g_virtualDiagnosticRunning = 1U;
+    g_virtualDiagnosticEnd = 0U;
+    g_virtualDiagnosticState.fault = 0U;
+    captured_fault_source = VIRTUAL_SOURCE_NONE;
+    g_tim6TrajectoryOwner = TIM6_TRAJECTORY_OWNER_VIRTUAL_DIAGNOSTIC;
+    timer6.CR1 = TIM_CR1_CEN;
+    input_open = exti_pending = 1U;
+    EXTI9_5_IRQHandler();
+    assert(!g_virtualDiagnosticRunning && g_virtualDiagnosticEnd == 3U);
+    assert(g_virtualDiagnosticState.fault == AF_VIRTUAL_ESTOP);
+    assert(captured_fault_source == VIRTUAL_SOURCE_ESTOP);
+    EstopService();
+    assert(!g_tim6TrajectoryOwner && !(timer6.CR1 & TIM_CR1_CEN));
     puts("estop monitor tests passed");
     return 0;
 }

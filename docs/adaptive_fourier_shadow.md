@@ -1,7 +1,7 @@
 # Adaptive Fourier production shadow
 
 The current `nucleo_g474re` source identifies itself as
-`stage10.2-plan-cleanup-locked`. It contains a physical STEP/DIR backend, but
+`stage10.2-estop-session-locked`. It contains a physical STEP/DIR backend, but
 the commissioning gate remains locked and cannot be released by a terminal
 command. The firmware commands the servo latch open at startup. Keep all
 actuators isolated for software verification; serial `stop` is not an
@@ -16,8 +16,13 @@ monitoring is connected and passed on-target checks. Separately, the carriage
 is reported to descend slowly under gravity after driver power loss, with a
 bottom rail stop preventing further travel. These are operator-reported
 observations, not measurements independently available in this repository.
-The switching-device part number, its DC/inrush/inductive ratings, descent
-speed, and end-stop impact capacity are not specified here.
+The operator further reports that Roman, the laboratory engineer, and
+Prof. Itzik Bucher reviewed and approved this E-stop configuration, including
+immediate power restoration and passive descent to the bottom stop, and
+indicated no E-stop hardware modification was necessary for this workbench.
+This is operator-reported approval, not independently authenticated
+certification. Record the approved configuration, conditions, and evidence
+before extending it to a different arrangement or operating envelope.
 
 PA6 uses an internal pull-up: LOW means the NC contact is closed; HIGH means
 the contact is open or disconnected. A trip latches in the EXTI path, clears
@@ -39,15 +44,13 @@ home remains invalid. The physical Adaptive Fourier backend remains locked.
 The lock does not disable legacy motion commands, so keep actuators isolated
 during software tests.
 
-Before supervised motion, have the installed interrupter's actual DC rating,
-inrush/inductive suitability, wiring, and independent operation reviewed.
-Do not infer a DC switching rating from the button's stated 5 A rating when
-the manufacturer does not specify DC voltage. Assess the reported gravity
-descent and bottom-stop impact for the carriage/load at the maximum credible
-position and speed; a stop that prevents further travel is not by itself proof
-that the impact is safe. Physical travel, usable stroke, velocity,
-acceleration, limit-switch response, STEP/DIR polarity/timing, and combined
-controller/interrupt timing also remain subject to physical verification.
+Confirm the reported approval covers the as-built power-switching device and
+its load, the credible carriage/load and motion envelope, and immediate power
+restoration. The switch's component and DC/inrush/inductive ratings are not
+identified in this record; do not infer a DC rating from the button's stated
+5 A rating when its DC voltage rating is unspecified. Physical travel, usable
+stroke, velocity, acceleration, limit-switch response, STEP/DIR polarity/timing,
+and combined controller/interrupt timing remain subject to verification.
 
 ### Non-actuating PA6 monitor check
 
@@ -60,7 +63,7 @@ carriage retention.
 Using the `nucleo_g474re` environment, use VS Code's PlatformIO **Build**
 button, then its **Upload** button manually. Connect PuTTY at 115200 baud,
 8-N-1, no flow control. The startup identity must be
-`stage10.2-plan-cleanup-locked`. This build starts latched even if the button
+`stage10.2-estop-session-locked`. This build starts latched even if the button
 is released. With the button released, send:
 
 ```
@@ -103,6 +106,33 @@ with the button released; expect `home=0`, `motion_authorized=0`, and no
 automatic restart. A pre-existing scheduler fault must not be overwritten.
 These checks do not prove driver-terminal signal quality, switching-device
 rating, or safe carriage descent.
+
+For the focused target regression of this newer build, use the isolated
+virtual-live setup below. After `af arm` and observed virtual operation, press
+E-stop, then send:
+
+```
+estop status
+af vfault
+af vreport
+```
+
+Expect a latched open input, `source=estop code=6` if no earlier fault,
+`end=3`, and zero timer enables, authorization and pending plans. Release
+E-stop; repeat `estop status` and `af vreport`, and verify no automatic
+restart and unchanged virtual counts. Then:
+
+```
+estop ack
+estop status
+af status
+af vexit
+```
+
+Send an empty line after `af vexit`; `home=0` and `motion_authorized=0` must
+remain. An active synthetic `af vtest` interrupted during its one-second run
+must likewise report `end=3`, `source=estop code=6` and allow `af vexit` after
+the stop. These checks do not require homing or powered actuators.
 
 Use PuTTY at 115200 baud, 8-N-1, with no flow control. With the pendulum
 stationary, run `zero`. Configuration is changed while shadow is idle:
@@ -191,50 +221,34 @@ tests; the logs were not available locally for independent review. Those tests
 do not establish a timing budget with motor interrupts or validate STEP/DIR
 pulses, acceleration, servo PWM, homing, timeouts or interlock response.
 
-The operator reports that the independent driver-power interrupter and PA6
-checks have passed on the workbench. The current repository has no captured
-target log or independent verification of the switching-device ratings,
-carriage descent/stop impact, physical travel and motion limits, driver-terminal
-STEP/DIR timing, or combined physical interrupt timing. A normally terminated
-15-second armed virtual experiment was subsequently reported as successfully
-completed, but its log was not available here and this newer firmware has not
-been target-tested. Physical commissioning is still NO-GO pending the physical
-acceptance items and a review of the evidence.
+The operator reports that a 15-second armed virtual LP5 experiment completed on
+`stage10.2-plan-cleanup-locked`: 2,999 armed samples, 306,489 virtual ticks,
+62,416 virtual edges, no virtual fault, and zero missed slots, deadline,
+sensor or timing rejections. Maximum integrated update was 3,152.9 us and
+maximum virtual interrupt was 8.19 us. Both before and after `af vexit`,
+`pending_plans=0`, timers were stopped, and physical authorization was zero.
+These are operator-reported target results; the full raw log was not supplied
+here and they do not prove physical timing or worst-case behavior.
+
+The operator reports that E-stop cancellation on the preceding
+`stage10.2-estop-cancel-locked` target build produced `source=estop code=6`
+with no restart after release. The plan-cleanup build passed host E-stop tests.
+Active virtual E-stop behavior on the current session-fix build has not yet
+been reported.
+The current record also lacks independently verified physical travel and motion
+limits, driver-terminal STEP/DIR timing, and combined physical interrupt timing.
+Physical commissioning remains blocked pending the physical acceptance items
+and review of the evidence.
 
 ## Physical motion readiness: NO-GO
 
-The Fourier output remains disconnected from TIM6. The controller exposes raw
-Fourier displacement separately from its always-zero authorized output; the
-existing reported position is an open-loop commanded step count, not measured
-position. There is no constrained Fourier trajectory request or implemented
-motion authorization in this build. `af motion` remains rejected.
-
-The existing TIM6 trajectory checks travel limits in some callers and checks
-directional switches, but target reversal resets speed to the configured start
-rate and target arrival sets speed to zero. It has not demonstrated bounded
-acceleration for changing targets or stopping within calibrated travel.
-The disconnected continuous trajectory model has a known ideal STEP reversal
-gap below 15 us; it is not a validated pulse generator. Neither it nor a
-stroke-only clamp establishes the required physical constraints. The earlier
-governor-bypass workload predicted 438 acceleration-exceeding windows in 3000.
-
-At 5000 steps/s, a two-interrupt-per-step trajectory entails about 50 TIM6
-interrupts per 5 ms, plus transitions and other interrupts. No integrated
-interrupt duration has been measured. The operator-reported 2737.6 us maximum
-shadow update leaves 2262.4 us of nominal 5 ms slack before accounting for
-those interrupts, command traffic and measurement uncertainty; it does not
-establish the +/-60 us sampling tolerance with motion interrupts.
-
-Before any physical authorization, a separately reviewed implementation must
-enforce calibrated travel, stroke, velocity, acceleration, pulse and DIR
-timing, controlled stopping and reversal, sensor/PLL/command freshness,
-deadlines, limit switches and latched faults. Verify the combined path first
-with disconnected replay, then isolated STEP/DIR monitoring, including
-interrupt timing. Independently verify calibration, travel switches, actuator
-inhibit and emergency stop. A future authorization should require an explicit
-two-step operator request and independent keyed hardware inhibit, with a
-freshly verified interlock state and explicit restart after every stop or
-fault. This is a proposal only; no command enables it here.
+The physical STEP/DIR backend is implemented behind the flash commissioning
+lock and shares the constrained planner and event-timed scheduler with the
+virtual path. The displayed step count is commanded position, not measured
+carriage position. The legacy V2 timer path is not used for Fourier output.
+The physical backend's host-mocked results and the operator-reported virtual
+results are not physical-motion validation. No terminal command releases the
+lock. Existing legacy motion commands are not covered by that Fourier lock.
 
 ## Stage 10 disconnected replay
 
@@ -522,6 +536,27 @@ acceleration limits, isolated signals and combined timing. Agree the measurement
 method with the lab engineer; MCU timer capture is only a candidate and does not
 by itself prove electrical isolation or driver-terminal signal levels. Do not remove the
 commissioning lock as a software-only substitute for those prerequisites.
+
+### Input-capture feasibility
+
+The production firmware uses TIM2 for the microsecond timebase, TIM6 for the
+trajectory scheduler, TIM7 for manual stepping and TIM8 for latch PWM.
+TIM4 is not configured in the production source. The installed STM32G474RE
+package pin map lists PB6 as TIM4_CH1 and PB7 as TIM4_CH2 (AF2); neither is
+assigned in production firmware. This is only a software pin-map candidate:
+physical connections, board revision, alternate functions, voltage levels,
+and DMA-channel availability still require verification.
+
+A separately implemented capture could timestamp STEP and DIR transitions and
+report pulse widths, periods, direction setup/hold, and edge counts. DMA could
+reduce interrupt load, but the implementation must detect timer overcapture,
+DMA errors/buffer overflow, counter wrap ambiguity and unknown initial signal
+state. Shared-clock captures are not independent clock calibration. MCU input
+capture does not establish driver-terminal voltage, slew, ringing, loading,
+electrical isolation, or physical motion safety. The current firmware has no
+such capture, no verified isolated-output generator, and no command that
+performs this measurement. Do not connect test wiring or issue physical motion
+commands on the basis of this candidate alone.
 
 For the archived input, ideal 50 us host replay with the agreed 127.324 mm/s
 upper limit and 2000 mm/s^2 gave 1.852 mm RMS / 4.046 mm maximum continuous

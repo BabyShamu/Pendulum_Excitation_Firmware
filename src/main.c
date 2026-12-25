@@ -43,7 +43,7 @@
 #define UART_TX_RING_SIZE 1024U
 #define CLOCK_WAIT_LOOPS 3000000U
 #define AF_COMMAND_SLACK_US 250U
-#define FIRMWARE_ID "stage10.2-plan-cleanup-locked"
+#define FIRMWARE_ID "stage10.2-estop-session-locked"
 
 // Set to 1 for normal level-shifter outputs.
 // Set to 0 if your stage inverts logic.
@@ -681,6 +681,9 @@ static uint32_t g_lowerLimitCandidateSinceMs = 0U;
 
 static void EstopTrip(void)
 {
+    uint8_t virtualSession = g_virtualDiagnosticSession != 0U &&
+                             (g_virtualDiagnosticLive != 0U ||
+                              g_virtualDiagnosticRunning != 0U);
     if (g_estopLatched == 0U)
     {
         g_estopGeneration++;
@@ -691,7 +694,7 @@ static void EstopTrip(void)
     g_afPhysicalAuthorized = 0U;
     g_afPhysicalRequested = 0U;
     g_virtualLivePlanValid[0] = g_virtualLivePlanValid[1] = 0U;
-    if (g_virtualDiagnosticSession != 0U && g_virtualDiagnosticLive != 0U)
+    if (virtualSession != 0U)
     {
         g_virtualLiveBrakeReason = 2U;
         g_virtualDiagnosticState.fault = AF_VIRTUAL_ESTOP;
@@ -706,15 +709,18 @@ static void EstopTrip(void)
     HAL_NVIC_ClearPendingIRQ(TIM7_DAC_IRQn);
     g_tim6TrajectoryOwner = TIM6_TRAJECTORY_OWNER_NONE;
     HAL_GPIO_WritePin(STEP_PORT, STEP_PIN, ActiveState(0U));
-    if (g_virtualDiagnosticSession != 0U && g_virtualDiagnosticLive != 0U)
+    if (virtualSession != 0U)
     {
         uint32_t now = TIM2->CNT;
         VirtualDiagnosticCaptureFault(
             VIRTUAL_SOURCE_ESTOP, 0U, now,
-            now - g_virtualDiagnosticLastTickUs, now, g_virtualLiveHaveIndex != 0U ?
+            now - g_virtualDiagnosticLastTickUs, now,
+            g_virtualDiagnosticLive != 0U && g_virtualLiveHaveIndex != 0U ?
                 g_virtualLiveLastIndex : UINT32_MAX,
-            g_virtualDiagnosticState.position_steps, g_virtualLivePositionMm,
-            g_virtualLiveVelocityMmS, g_virtualLiveAccelerationMmS2, 0.0f);
+            g_virtualDiagnosticState.position_steps,
+            g_virtualDiagnosticLive != 0U ? g_virtualLivePositionMm : 0.0f,
+            g_virtualDiagnosticLive != 0U ? g_virtualLiveVelocityMmS : 0.0f,
+            g_virtualDiagnosticLive != 0U ? g_virtualLiveAccelerationMmS2 : 0.0f, 0.0f);
     }
 }
 
@@ -2337,6 +2343,17 @@ static uint8_t PhysicalGeometryReady(void)
 static void VirtualStepDiagnosticSchedule(void)
 {
     uint32_t delayUs = 50U;
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    if (g_estopLatched != 0U || g_estopPending != 0U ||
+        g_virtualDiagnosticRunning == 0U ||
+        (g_tim6TrajectoryOwner != TIM6_TRAJECTORY_OWNER_VIRTUAL_DIAGNOSTIC &&
+         g_tim6TrajectoryOwner != TIM6_TRAJECTORY_OWNER_AF_PHYSICAL))
+    {
+        if (primask == 0U)
+            __enable_irq();
+        return;
+    }
     if (g_virtualDiagnosticLive != 0U && g_virtualDiagnosticRunning != 0U &&
         g_virtualDiagnosticState.have_rise != 0U)
     {
@@ -2357,6 +2374,8 @@ static void VirtualStepDiagnosticSchedule(void)
     TIM6->EGR = TIM_EGR_UG;
     TIM6->SR = 0U;
     TIM6->CR1 |= TIM_CR1_CEN;
+    if (primask == 0U)
+        __enable_irq();
 }
 
 static void PhysicalRevokeExcitation(void)
