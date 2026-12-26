@@ -280,7 +280,11 @@ static void normal_termination_plan_cleanup(void)
     g_positionSteps = 0;
     guarded_line(mode);
     guarded_line(authorize);
-    assert(ProductionPhysicalCommissioningReady() == 0U);
+#if defined(AF_LOW_STROKE_COMMISSIONING) && AF_LOW_STROKE_COMMISSIONING == 1U
+    assert(ProductionPhysicalCommissioningReady());
+#else
+    assert(!ProductionPhysicalCommissioningReady());
+#endif
     assert(g_afPhysicalAuthorized);
     assert(!g_virtualLivePlanValid[0] && !g_virtualLivePlanValid[1]);
     assert(!g_virtualDiagnosticRunning && g_virtualDiagnosticEdgeCount == edges &&
@@ -339,7 +343,7 @@ static int waveform_trial(float amplitude_mm, float phase, uint32_t tick_us)
             if (before.high && !g_virtualDiagnosticState.high)
                 assert(timer2.CNT - before.last_rise_us >= before.config.high_us);
             assert(fabsf(g_virtualLivePositionMm) <= 7.5001f);
-            assert(fabsf(g_virtualLiveVelocityMmS) <= 125.001f);
+            assert(fabsf(g_virtualLiveVelocityMmS) <= 80.001f);
             assert(fabsf(g_virtualLiveAccelerationMmS2) <= 2000.1f);
             overhead = tick_us == 59U ?
                 varying_overhead[irq_count % (sizeof(varying_overhead) / sizeof(varying_overhead[0]))] :
@@ -420,7 +424,7 @@ static void physical_exit(void)
     assert(!g_virtualDiagnosticSession && !g_afPhysicalOutput);
 }
 
-static void physical_waveform_trial(float phase)
+static void physical_waveform_trial(float phase, uint32_t interrupt_overhead_us)
 {
     char stop[] = "af stop";
     af_virtual_config_t config = g_virtualDiagnosticConfig;
@@ -443,7 +447,7 @@ static void physical_waveform_trial(float phase)
             cosf((float)i * 0.055f + phase);
         VirtualLivePublish(scheduled, scheduled, i);
         if (i == 0U)
-            next_tick = scheduled + timer6.ARR + 3U;
+            next_tick = scheduled + timer6.ARR + 1U + interrupt_overhead_us;
         while (next_tick < scheduled + 5000U && g_virtualDiagnosticRunning)
         {
             advance_timer(next_tick - timer2.CNT);
@@ -454,7 +458,7 @@ static void physical_waveform_trial(float phase)
             assert(fabsf(g_virtualLiveVelocityMmS) <=
                    (float)g_virtualLiveTrajectory.limits.max_velocity_mm_s + 0.001f);
             assert(fabsf(g_virtualLiveAccelerationMmS2) <= 2000.1f);
-            next_tick = timer2.CNT + timer6.ARR + 1U + 2U;
+            next_tick = timer2.CNT + timer6.ARR + 1U + interrupt_overhead_us;
         }
         assert(g_virtualDiagnosticRunning && g_virtualDiagnosticState.fault == AF_VIRTUAL_OK);
     }
@@ -466,7 +470,7 @@ static void physical_waveform_trial(float phase)
         advance_timer(timer6.ARR + 3U);
     assert(g_virtualDiagnosticEnd == 2U && g_virtualDiagnosticState.fault == AF_VIRTUAL_OK);
     assert(g_homed && !g_virtualLivePlanValid[0] && !g_virtualLivePlanValid[1]);
-    assert(g_virtualLivePeakPlannedVelocity <= 125.001f &&
+    assert(g_virtualLivePeakPlannedVelocity <= 80.001f &&
            g_virtualLivePeakPlannedAcceleration <= 2000.1f);
     physical_exit();
     assert(strstr(uart_output, "physical session exited"));
@@ -647,7 +651,11 @@ int main(void)
     char authorize[] = "af authorize";
     char physical_timing[] = "af vtime 60 160 11 8";
     char default_timing[] = "af vtime 5 5 10 5";
-    assert(ProductionPhysicalCommissioningReady() == 0U);
+#if defined(AF_LOW_STROKE_COMMISSIONING) && AF_LOW_STROKE_COMMISSIONING == 1U
+    assert(ProductionPhysicalCommissioningReady());
+#else
+    assert(!ProductionPhysicalCommissioningReady());
+#endif
     guarded_line(physical_mode);
     guarded_line(authorize);
     assert(g_afPhysicalRequested && !g_afPhysicalAuthorized);
@@ -807,10 +815,16 @@ int main(void)
     guarded_line(live);
     assert(!g_virtualDiagnosticSession);
     g_practicalAdaptiveFourier.config.shadow_mode = 1U;
-    g_practicalAdaptiveFourier.config.stroke_mm = 7.6f;
+    g_practicalAdaptiveFourier.config.stroke_mm = 15.001f;
     guarded_line(live);
     assert(!g_virtualDiagnosticSession);
     g_practicalAdaptiveFourier.config.stroke_mm = 7.5f;
+    g_virtualDiagnosticConfig.min_step_period_us = 350U;
+    guarded_line(live);
+    assert(g_virtualDiagnosticSession &&
+           fabs(g_virtualLiveTrajectory.limits.max_velocity_mm_s - 25000.0 / 350.0) < 0.001);
+    guarded_line(exit);
+    g_virtualDiagnosticConfig.min_step_period_us = 200U;
     g_virtualDiagnosticConfig.high_us = 0U;
     uart_output[0] = '\0';
     guarded_line(live);
@@ -892,7 +906,7 @@ int main(void)
     uart_output[0] = '\0';
     guarded_line(zero);
     assert(strstr(uart_output, "exit virtual session"));
-    assert(fabs(g_virtualLiveTrajectory.limits.max_velocity_mm_s - 125.0) < 0.001);
+    assert(fabs(g_virtualLiveTrajectory.limits.max_velocity_mm_s - 80.0) < 0.001);
     {
         uint32_t before = af_command_dispatch;
         guarded_line(shadow_off);
@@ -911,7 +925,7 @@ int main(void)
         for (uint32_t j = 0U; j < 100U; j++)
             advance_timer(50U);
         assert(g_virtualDiagnosticState.fault == AF_VIRTUAL_OK);
-        assert(fabsf(g_virtualLiveVelocityMmS) <= 127.325f);
+        assert(fabsf(g_virtualLiveVelocityMmS) <= 80.001f);
     }
     for (uint32_t i = 50U; i < 190U; i++)
     {
@@ -922,8 +936,8 @@ int main(void)
             advance_timer(50U);
         assert(g_virtualDiagnosticState.fault == AF_VIRTUAL_OK);
     }
-    assert(g_virtualLivePeakPlannedVelocity > 124.9f &&
-           g_virtualLivePeakPlannedVelocity <= 125.001f);
+    assert(g_virtualLivePeakPlannedVelocity > 79.9f &&
+           g_virtualLivePeakPlannedVelocity <= 80.001f);
     assert(g_virtualDiagnosticEdgeCount > 0U);
     guarded_line(afstop);
     for (uint32_t i = 0U; i < 2000U && g_virtualDiagnosticRunning; i++)
@@ -1153,11 +1167,12 @@ int main(void)
     assert(gpio_edge_count == 0U);
     commissioning_ready = 1U;
     simulate_gpio_delay = 1U;
-    physical_waveform_trial(0.0f);
-    physical_waveform_trial(1.570796327f);
+    physical_waveform_trial(0.0f, 2U);
+    physical_waveform_trial(1.570796327f, 2U);
+    physical_waveform_trial(0.0f, 17U);
     guarded_line(physical_timing);
     assert(g_virtualDiagnosticConfig.min_step_period_us == 220U);
-    physical_waveform_trial(0.0f);
+    physical_waveform_trial(0.0f, 2U);
     guarded_line(default_timing);
     for (uint32_t fault = 0U; fault < 10U; fault++)
         physical_fault_trial(fault);
@@ -1234,6 +1249,14 @@ int main(void)
 #if defined(AF_LOW_STROKE_COMMISSIONING) && AF_LOW_STROKE_COMMISSIONING == 1U
     assert(ProductionPhysicalCommissioningReady());
     g_practicalAdaptiveFourier.config.stroke_mm = 0.525f;
+    assert(ProductionPhysicalCommissioningReady());
+    g_practicalAdaptiveFourier.config.stroke_mm = 15.0f;
+    assert(ProductionPhysicalCommissioningReady());
+    g_practicalAdaptiveFourier.config.stroke_mm = 15.001f;
+    assert(!ProductionPhysicalCommissioningReady());
+    g_practicalAdaptiveFourier.config.stroke_mm = 0.0f;
+    assert(!ProductionPhysicalCommissioningReady());
+    g_practicalAdaptiveFourier.config.stroke_mm = NAN;
     assert(!ProductionPhysicalCommissioningReady());
     g_practicalAdaptiveFourier.config.stroke_mm = 0.5f;
     g_practicalAdaptiveFourier.config.duration_ms = 30000U;
@@ -1264,8 +1287,27 @@ int main(void)
     guarded_line(authorize);
     assert(!g_afPhysicalAuthorized);
     g_positionSteps = 0;
-    physical_waveform_trial(0.0f);
+    physical_waveform_trial(0.0f, 2U);
     assert(labs((long)g_positionSteps) <= 20L);
+    g_practicalAdaptiveFourier.config.stroke_mm = 15.0f;
+    g_homed = 1U;
+    g_positionSteps = 0;
+    g_travelSteps = 1359U;
+    assert(!PhysicalGeometryReady());
+    guarded_line(physical_mode);
+    guarded_line(authorize);
+    assert(!g_afPhysicalAuthorized);
+    g_travelSteps = 1360U;
+    assert(PhysicalGeometryReady());
+    guarded_line(authorize);
+    assert(g_afPhysicalAuthorized);
+    guarded_line(afstart);
+    assert(g_virtualDiagnosticSession && g_afPhysicalOutput && fake_af);
+    assert(g_virtualLiveTrajectory.limits.min_position_mm == -15.0 &&
+           g_virtualLiveTrajectory.limits.max_position_mm == 15.0);
+    VirtualStepDiagnosticStop();
+    practical_af_stop(&g_practicalAdaptiveFourier);
+    physical_exit();
 #else
     assert(!ProductionPhysicalCommissioningReady());
 #endif

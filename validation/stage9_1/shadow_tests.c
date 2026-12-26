@@ -301,15 +301,20 @@ static void test_transport_relock(void)
     for (i = 0; i < 3U; ++i) read_failure(&s, i);
     assert(s.lifecycle == PRACTICAL_AF_FAULTED && s.prearm_limit_faults == 1U);
     assert(practical_af_rearm(&s) == 0 && practical_af_start(&s, 0) == 0);
-    for (i = 0; i < 6U; i += 2U)
+    for (i = 0; i < 10U; i += 2U)
     {
         read_failure(&s, i);
         feed(&s, i + 1U, (i + 1U) * 5U, 0.3f, 0, true);
     }
-    assert(s.lifecycle == PRACTICAL_AF_ACQUIRING_PLL);
-    read_failure(&s, 6U);
-    assert(s.lifecycle == PRACTICAL_AF_FAULTED && s.prearm_limit_faults == 1U);
-    assert(practical_af_rearm(&s) == 0 && practical_af_start(&s, 0) == 0);
+    assert(s.lifecycle == PRACTICAL_AF_ACQUIRING_PLL &&
+           s.prearm_read_failures == 5U && s.prearm_read_recoveries == 5U &&
+           !s.prearm_failure_streak && !s.prearm_limit_faults);
+    for (; i < 2000U && s.lifecycle != PRACTICAL_AF_READY; ++i)
+        feed(&s, i, i * 5U, 0.4f * cosf((float)i * 0.02f), 0, true);
+    assert(s.lifecycle == PRACTICAL_AF_READY && s.pll_valid &&
+           !s.motion_authorized && s.prearm_relocks == 1U);
+    practical_af_stop(&s);
+    assert(practical_af_start(&s, 0) == 0);
     read_failure(&s, 0U);
     feed(&s, 1U, 5U, 0.3f, 61, true);
     assert(s.lifecycle == PRACTICAL_AF_FAULTED && s.timing_rejections == 1U);

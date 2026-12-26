@@ -1,5 +1,15 @@
 # AS5600 sensor fault policy
 
+The project manager has decided on notification-only angular sensor handling,
+without halting experiments, and reports no safety concern with that approach.
+This decision is not implemented, and the safety assessment has not been
+independently verified. The current behavior is described below.
+
+For Adaptive Fourier before arm, isolated transport failures trigger PLL
+reacquisition rather than a fault based on their cumulative count. Three
+consecutive failures still fault, and arming requires a valid fresh estimate.
+Armed sensor-fault handling is unchanged.
+
 The firmware uses one bounded sensor session for each active experiment. The
 session records failed reads, distinct outages, recovery attempts and results,
 and outage durations. A session emits:

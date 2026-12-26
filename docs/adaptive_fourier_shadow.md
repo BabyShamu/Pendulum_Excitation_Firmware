@@ -1,7 +1,7 @@
 # Adaptive Fourier production shadow
 
 The current `nucleo_g474re` source identifies itself as
-`stage10.2-console-locked`. It contains a physical STEP/DIR backend, but
+`stage10.4-v80-locked`. It contains a physical STEP/DIR backend, but
 the commissioning gate remains locked and cannot be released by a terminal
 command. The firmware commands the servo latch open at startup. Keep all
 actuators isolated for software verification; serial `stop` is not an
@@ -351,10 +351,10 @@ before reservation, and an interrupt received before the live timer starts is
 ignored. The console retains echo and a prompt during a live virtual session;
 this does not alter legacy-motion or synthetic-test console behavior.
 
-The design uses 40 steps/mm, a 5 ms plan, at most 127.324 mm/s, 2000 mm/s^2
-and the configured stroke (at most +/-7.5 mm). The provisional minimum virtual
-step period is 200 us. The live planner applies an additional 125 mm/s nominal
-ceiling, or a lower one for longer configured pulse periods. The virtual TIM6
+The design uses 40 steps/mm, a 5 ms plan, at most 80 mm/s, 2000 mm/s^2
+and the configured stroke (at most +/-15 mm). The provisional minimum virtual
+step period is 200 us. The live planner applies a lower speed ceiling for
+sufficiently long configured pulse periods. The virtual TIM6
 owner uses one-shot event timing for a pending STEP fall and the next eligible
 rising-edge time, with a maximum nominal 50 us polling interval; the synthetic
 test still uses 50 us. Actual interrupt latency can lower achievable throughput,
@@ -444,7 +444,7 @@ and `simulated_motor_steps` is neither a physical command nor a measured
 carriage position. Legacy motion and homing remain separate.
 
 The check requires an existing valid home, 40 steps/mm, a stroke no greater
-than 7.5 mm, enough calibrated travel for that stroke plus the existing
+than 15 mm, enough calibrated travel for that stroke plus the existing
 2 mm margin at each end, a commanded position within the stroke, both
 switches inactive, and the same timer and fault interlocks as `af vlive`.
 Do not perform homing merely to run this check while actuators are isolated;
@@ -474,7 +474,7 @@ been measured.
 The candidate physical owner shares the live planner and event-timed scheduler.
 It maps virtual direction through the legacy command sign, writes the existing
 STEP/DIR pins and updates the legacy **commanded** step count on STEP assertion.
-The continuous plan remains limited to 125 mm/s and 2000 mm/s^2; physical
+The continuous plan is limited to 80 mm/s and 2000 mm/s^2; physical
 quantization is kept inside the configured stroke. These are not verified
 physical motion limits or measurements. The existing Auto-Resonance V2 path is
 unchanged: its speed reset at reversal and arrival is not used by this backend.
@@ -583,18 +583,25 @@ unlock is provided. The earlier operator-reported approvals and full-duration
 virtual validation remain applicable as historical evidence, not verification
 of the new firmware or of driver-terminal waveforms.
 
-### Restricted 0.5 mm commissioning candidate
+### Commissioning stroke profile
 
 The baseline `nucleo_g474re` environment remains the default and is flash-locked.
 The separate opt-in `nucleo_g474re_af_lowstroke` environment uses the same source
 and preserves default shadow mode, explicit authorization/start/arm, travel
-checks, E-stop latch, and normal braking. It permits only a fixed 0.5 mm stroke,
-15 s duration, and 5/5/10/5 us STEP/DIR timing with a 200 us minimum period.
-The existing 125 mm/s and 2000 mm/s^2 planner ceilings remain unchanged.
+checks, E-stop latch, and normal braking. It permits a stroke setting greater
+than zero and at most 15 mm, 15 s duration, and 5/5/10/5 us STEP/DIR timing
+with a 200 us minimum period. Stroke is the one-sided amplitude: 15 mm permits
+commands from -15 to +15 mm. Calibrated travel must accommodate the amplitude
+and the 2 mm margin at each end, requiring at least 34 mm for a 15 mm setting.
+The planner ceilings are 80 mm/s and 2000 mm/s^2. The 80 mm/s ceiling was
+chosen to provide scheduling margin after an observed tracking fault; its
+effectiveness and physical motion limits have not been verified on hardware.
 Physical authorization and reservation require an already-valid home and
-commanded center (zero steps). No serial command widens this profile.
-The operator reports that Roman approved these timing and motion limits;
-the 0.5 mm test stroke was proposed by the operator. This is not independent
+commanded center (zero steps). Set the desired amplitude with `af stroke <mm>`
+before selecting and authorizing physical mode. No serial command unlocks the
+default build or widens the 15 mm cap.
+Earlier reported approvals concerned the original 0.5 mm commissioning profile;
+they do not establish approval of the expanded range. This is not independent
 measurement of waveform quality, carriage position, stopping performance or
 hardware safety. Target compilation and independent isolated-output verification
 are not established by host tests. The default firmware and commissioning
@@ -604,7 +611,7 @@ first-motion procedure, including the hardware stop and restart response.
 
 ### Physical session console messages
 
-The restricted build identifies itself as `stage10.2-lowstroke-console`.
+The commissioning build identifies itself as `stage10.4-v80-commissioning`.
 Physical start awaits explicit arm. An accepted physical arm warns that the
 pivot may move immediately. In status, `shadow=0` during a physical session
 describes output routing. The same convention applies to `af config`.
@@ -616,10 +623,11 @@ record identifies physical output. No timing, authorization or motion limits cha
 
 ### AS5600 pre-arm recovery
 
-Builds: stage10.2-lowstroke-relock and stage10.2-relock-locked. Before arm,
+Before arm,
 a failed AS5600 transaction with a valid zero and valid timing clears the
 estimate and request. The next scheduled 5 ms slot attempts a fresh read.
-The third consecutive or fourth cumulative failure since AF start faults.
+The third consecutive failure faults. Separated failures remain counted for
+diagnostics but no longer cause a fault solely due to their cumulative count.
 No blocking bus clear, old-angle substitution or automatic arming occurs.
 Wait for ready and pll_valid=1 again before explicit arm. A recovered read
 alone does not establish lock. Angle plausibility, invalid zero, timing and

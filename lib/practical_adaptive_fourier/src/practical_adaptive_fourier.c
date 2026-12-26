@@ -332,7 +332,7 @@ practical_af_output_t practical_af_step(practical_af_state_t *state,
         {
             state->prearm_read_failures++;
             state->prearm_failure_streak++;
-            if (state->prearm_failure_streak <= 2U && state->prearm_read_failures <= 3U)
+            if (state->prearm_failure_streak <= 2U)
             {
                 state->prearm_relocking = true;
                 state->measurement_valid = state->pll_valid = false;

@@ -47,9 +47,9 @@
 #define AF_LOW_STROKE_COMMISSIONING 0U
 #endif
 #if AF_LOW_STROKE_COMMISSIONING == 1U
-#define FIRMWARE_ID "stage10.2-lowstroke-relock"
+#define FIRMWARE_ID "stage10.4-v80-commissioning"
 #elif AF_LOW_STROKE_COMMISSIONING == 0U
-#define FIRMWARE_ID "stage10.2-relock-locked"
+#define FIRMWARE_ID "stage10.4-v80-locked"
 #else
 #error AF_LOW_STROKE_COMMISSIONING must be 0 or 1
 #endif
@@ -2326,8 +2326,7 @@ static void ClosedLoopTimerScheduleUs(uint32_t delayUs)
 }
 
 /* Default production remains flash-locked. The separately selected
- * commissioning build permits only one operator-reviewed configuration;
- * there is no serial command to widen the envelope or unlock production. */
+ * commissioning build permits a bounded stroke and fixed timing profile. */
 static const uint32_t g_afCommissioningLock =
 #if defined(AF_LOW_STROKE_COMMISSIONING) && AF_LOW_STROKE_COMMISSIONING == 1U
     0U;
@@ -2335,12 +2334,17 @@ static const uint32_t g_afCommissioningLock =
     1U;
 #endif
 
+#define AF_LIVE_MAX_STROKE_MM 15.0f
+#define AF_LIVE_MAX_VELOCITY_MM_S 80.0f
+
 static uint8_t PhysicalCommissioningReady(void)
 {
     if (*(const volatile uint32_t *)&g_afCommissioningLock != 0U)
         return 0U;
     return g_practicalAdaptiveFourier.config.shadow_mode != 0U &&
-           g_practicalAdaptiveFourier.config.stroke_mm == 0.5f &&
+           isfinite(g_practicalAdaptiveFourier.config.stroke_mm) &&
+           g_practicalAdaptiveFourier.config.stroke_mm > 0.0f &&
+           g_practicalAdaptiveFourier.config.stroke_mm <= AF_LIVE_MAX_STROKE_MM &&
            g_practicalAdaptiveFourier.config.duration_ms == 15000U &&
            g_virtualDiagnosticConfig.high_us == 5U &&
            g_virtualDiagnosticConfig.low_us == 5U &&
@@ -2357,7 +2361,7 @@ static uint8_t PhysicalGeometryReady(void)
     const int32_t position = g_positionSteps;
     if (g_homed == 0U || !isfinite(g_stepsPerMm) ||
         fabsf(g_stepsPerMm - 40.0f) > 0.0001f ||
-        !isfinite(stroke) || stroke <= 0.0f || stroke > 7.5f || safeHalfSteps <= 0 ||
+        !isfinite(stroke) || stroke <= 0.0f || stroke > AF_LIVE_MAX_STROKE_MM || safeHalfSteps <= 0 ||
         ceilf(stroke * 40.0f) > (float)safeHalfSteps ||
         position < -safeHalfSteps || position > safeHalfSteps ||
         fabsf((float)position / 40.0f) > stroke ||
@@ -2746,7 +2750,8 @@ static void VirtualLiveOnTimer(uint32_t now, uint32_t interval)
             (!isfinite(position) ||
                       position < -g_virtualLiveStrokeMm - 0.0001f ||
                       position > g_virtualLiveStrokeMm + 0.0001f ||
-                      fabsf(velocity) > 127.325f || fabsf(acceleration) > 2000.1f))
+                      fabsf(velocity) > AF_LIVE_MAX_VELOCITY_MM_S + 0.001f ||
+                      fabsf(acceleration) > 2000.1f))
         {
             g_virtualDiagnosticState.fault = AF_VIRTUAL_INVALID_INPUT;
             if (source == VIRTUAL_SOURCE_NONE)
@@ -2932,9 +2937,9 @@ static void VirtualStepDiagnosticStart(uint8_t live)
     }
     if (live != 0U &&
         (!g_practicalAdaptiveFourier.config.shadow_mode ||
-         g_practicalAdaptiveFourier.config.stroke_mm > 7.5f))
+         g_practicalAdaptiveFourier.config.stroke_mm > AF_LIVE_MAX_STROKE_MM))
     {
-        UartPrint("AF live rejected: shadow required and stroke must not exceed 7.5 mm\r\n");
+        UartPrint("AF live rejected: shadow required and stroke must not exceed 15 mm\r\n");
         return;
     }
     if (live == 3U &&
@@ -2957,14 +2962,15 @@ static void VirtualStepDiagnosticStart(uint8_t live)
         UartPrint(live == 3U ? "af physical initializing\r\n" : "virtual live initializing\r\n");
     limits.min_position_mm = -(double)g_practicalAdaptiveFourier.config.stroke_mm;
     limits.max_position_mm = (double)g_practicalAdaptiveFourier.config.stroke_mm;
-    /* Retain the conservative ceiling based on the former 50 us tick. */
+    /* Retain the period-derived ceiling when it is below the live speed cap. */
     uint32_t nominalPeriodUs = ((config.min_step_period_us + 49U) / 50U) * 50U;
     if (nominalPeriodUs == 0U)
     {
         UartPrint("AF live rejected: invalid step period\r\n");
         return;
     }
-    limits.max_velocity_mm_s = fmin(127.324, 25000.0 / (double)nominalPeriodUs);
+    limits.max_velocity_mm_s = fmin(AF_LIVE_MAX_VELOCITY_MM_S,
+                                     25000.0 / (double)nominalPeriodUs);
     limits.max_acceleration_mm_s2 = 2000.0;
     limits.period_s = 0.005;
     if (live != 0U && v4_init(&g_virtualLiveTrajectory, &limits,
@@ -3381,7 +3387,8 @@ static void VirtualStepDiagnosticReport(void)
         snprintf(msg, sizeof(msg),
                  "virtual_residual sampled_stroke_mm=%.4f plan_v_mm_s=%.4f plan_a_mm_s2=%.2f\r\n",
                  (double)(g_virtualLiveMetrics.peak_displacement[1] - g_virtualLiveStrokeMm),
-                 (double)g_virtualLivePeakPlannedVelocity - 127.324,
+                 (double)g_virtualLivePeakPlannedVelocity -
+                     g_virtualLiveTrajectory.limits.max_velocity_mm_s,
                  (double)g_virtualLivePeakPlannedAcceleration - 2000.0);
         UartPrint(msg);
         snprintf(msg, sizeof(msg),
@@ -5655,7 +5662,7 @@ static void PrintHelp(void)
     UartPrint("  af vtime <high> <low> <setup> <hold> | af vtest (synthetic, no GPIO)\r\n");
     UartPrint("  af vlive | af pcheck (virtual only) | af vreport | af vfault | af vedges | af vexit\r\n");
 #if AF_LOW_STROKE_COMMISSIONING == 1U
-    UartPrint("  af mode physical|shadow | af authorize (0.5 mm/15 s commissioning profile only)\r\n");
+    UartPrint("  af mode physical|shadow | af authorize (up to 15 mm/15 s commissioning profile)\r\n");
 #else
     UartPrint("  af mode physical|shadow | af authorize (physical commissioning locked)\r\n");
 #endif
@@ -8064,7 +8071,7 @@ static void ProcessLine(char *line)
             g_afPhysicalAuthorized = 0U;
             if (g_afPhysicalRequested != 0U)
                 UartPrint(PhysicalCommissioningReady() != 0U ?
-                          "af mode physical selected: low-stroke profile only; unauthorized\r\n" :
+                          "af mode physical selected: commissioning profile only; unauthorized\r\n" :
                           "af mode physical selected: unauthorized; commissioning locked or profile mismatch\r\n");
             else
                 UartPrint("af physical selection cleared: shadow mode or E-stop\r\n");
@@ -8081,7 +8088,7 @@ static void ProcessLine(char *line)
             UartPrint("af authorize rejected: estop latched\r\n");
         }
         else if (g_afPhysicalRequested == 0U || PhysicalCommissioningReady() == 0U)
-            UartPrint("af authorize rejected: physical mode, commissioning build or approved 0.5 mm/15 s timing profile unavailable\r\n");
+            UartPrint("af authorize rejected: physical mode, commissioning build or up to 15 mm/15 s timing profile unavailable\r\n");
         else if (PracticalAfIsActive() != 0U || PivotMotionIsActive() != 0U ||
                  ClosedLoopActuatorIsActive() != 0U || ReturnToZeroIsActive() != 0U ||
                  g_afTimingReady == 0U || g_practicalAdaptiveFourier.config.shadow_mode == 0U ||
